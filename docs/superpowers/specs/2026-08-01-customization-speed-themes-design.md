@@ -42,7 +42,7 @@ Non-goals: web/desktop UI, Dockerization, new data sources (pyrosm/Overture are 
 Replaces fixed axes-fraction text placement and char-count font heuristic.
 
 - Font sizes computed from physical poster inches (as today via scale factor) but title is measured with the actual renderer and shrunk to fit a maximum width (0.9 of poster width), replacing the `len(city) > 10` heuristic. Works for spaced Latin and non-Latin scripts.
-- `--text-position bottom|top|none` (default `bottom`). The whole block moves: title, country, coordinates, divider line, and the gradient fade flips to sit behind the text. `none` renders no text block and no gradient (wallpaper mode).
+- `--text-position bottom|top|none` (default `bottom`). The whole block moves: title, country, coordinates, divider line. Gradient fades: legacy draws fades at BOTH top and bottom as a frame — `bottom`/`top` text keep both fades (text always sits over a fade; default output stays bit-identical to pre-refactor). `none` renders no text block and no gradients (wallpaper mode).
 - OSM attribution ("© OpenStreetMap contributors") always renders, bottom-right — ODbL requirement.
 - `--logo <path>`: raster image (PNG/JPEG; PNG alpha respected) placed via Pillow + matplotlib.
 - `--logo-position top-left|top-center|top-right|bottom-left|bottom-right|above-title` (default `above-title`).

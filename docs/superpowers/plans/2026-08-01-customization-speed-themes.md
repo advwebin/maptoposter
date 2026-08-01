@@ -1212,8 +1212,11 @@ def create_poster(
     lay = compute_text_layout(width, height, text_position)
 
     if lay is not None:
-        location = "top" if lay.at_top else "bottom"
-        create_gradient_fade(ax, theme["gradient_color"], location=location,
+        # Legacy frames the poster with fades on BOTH edges; keep that for any
+        # visible text block so the default render stays bit-identical.
+        create_gradient_fade(ax, theme["gradient_color"], location="bottom",
+                             extent_frac=lay.gradient_frac, zorder=10)
+        create_gradient_fade(ax, theme["gradient_color"], location="top",
                              extent_frac=lay.gradient_frac, zorder=10)
 
         font_path_bold = fonts["bold"] if fonts else None
