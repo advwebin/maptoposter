@@ -57,6 +57,9 @@ jobs:
       - name: Type check with mypy
         run: mypy . --ignore-missing-imports --no-strict-optional
 
+      - name: Run tests
+        run: python -m pytest -q
+
   dependency-check:
     name: Security and Dependency Check
     runs-on: ubuntu-latest

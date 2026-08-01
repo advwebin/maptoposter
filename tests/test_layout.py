@@ -113,4 +113,7 @@ def test_place_logo_adds_axes(tmp_path):
     n_axes_before = len(fig.axes)
     place_logo(fig, LogoSpec(path=str(logo_path)), 12, 16, title_y=0.14)
     assert len(fig.axes) == n_axes_before + 1
+    # Height fraction = size * (img_h / img_w) * (fig_w / fig_h)
+    # = 0.12 * (100/200) * (12/16) = 0.045
+    assert fig.axes[-1].get_position().height == pytest.approx(0.12 * 0.5 * (12 / 16))
     plt.close(fig)

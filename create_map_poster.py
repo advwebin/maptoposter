@@ -406,7 +406,7 @@ Examples:
     # surface only after geocoding and fetching the map data.
     try:
         loaded_themes = {name: load_theme(name) for name in themes_to_generate}
-    except ThemeError as e:
+    except (ThemeError, json.JSONDecodeError) as e:
         print(f"Error: {e}")
         sys.exit(1)
 

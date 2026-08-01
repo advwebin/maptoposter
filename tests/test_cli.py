@@ -105,6 +105,22 @@ def test_invalid_theme_reports_validation_error_without_traceback():
     assert "Traceback" not in combined
 
 
+def test_malformed_json_theme_reports_error_without_traceback():
+    """A theme file that is not valid JSON must fail as a friendly message,
+    not as a raw json.JSONDecodeError traceback."""
+    theme_path = os.path.join(REPO_ROOT, "themes", "_pytest_malformed.json")
+    with open(theme_path, "w", encoding="utf-8") as handle:
+        handle.write("{ not json")
+    try:
+        result = run_cli("-c", "Paris", "-C", "France", "-t", "_pytest_malformed")
+    finally:
+        os.remove(theme_path)
+    combined = result.stdout + result.stderr
+    assert result.returncode == 1
+    assert "Traceback" not in combined
+    assert "Error:" in combined
+
+
 def test_generate_output_filename_preview_suffix():
     from create_map_poster import generate_output_filename
 
