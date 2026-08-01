@@ -95,6 +95,27 @@ echo "Generating for ALL themes at once"
 # We'll use a smaller distance to make it faster for testing
 uv run python3 create_map_poster.py -c "Bengaluru" -C "India" --all-themes -d 10000
 
+# 8. Sizing, layout and speed flags
+# These use Venice at a small distance so the whole section stays quick.
+echo "--- Presets, pixels, orientation, text position & speed flags ---"
+echo "Preset: mobile wallpaper"
+uv run python3 create_map_poster.py -c "Venice" -C "Italy" -t blueprint -d 2000 --preset mobile --preview
+
+echo "Exact pixel output"
+uv run python3 create_map_poster.py -c "Venice" -C "Italy" -t noir -d 2000 --pixels 800x600 --preview
+
+echo "Preset with forced orientation"
+uv run python3 create_map_poster.py -c "Venice" -C "Italy" -t ocean -d 2000 --preset hd --orientation portrait --preview
+
+echo "Faster fetch with the drive network only"
+uv run python3 create_map_poster.py -c "Venice" -C "Italy" -t sunset -d 2000 --network-type drive --preview
+
+echo "Text block at the top"
+uv run python3 create_map_poster.py -c "Venice" -C "Italy" -t forest -d 2000 --text-position top --preview
+
+echo "Wallpaper mode (no text block)"
+uv run python3 create_map_poster.py -c "Venice" -C "Italy" -t noir -d 2000 --text-position none --preview
+
 echo "===================================================="
 echo "Done! Posters saved to posters/ directory."
 echo "===================================================="

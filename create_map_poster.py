@@ -16,10 +16,11 @@ from datetime import datetime
 from lat_lon_parser import parse
 
 from font_management import load_fonts
+from layout import LOGO_POSITIONS, LogoSpec
 from osm_fetch import get_coordinates
-from presets import resolve_size
+from presets import DEFAULT_DPI, MAX_PIXELS_PER_SIDE, PRESETS, resolve_size
 from render import create_poster
-from themes import get_available_themes, load_theme
+from themes import ThemeError, get_available_themes, load_theme
 
 THEMES_DIR = "themes"
 POSTERS_DIR = "posters"
@@ -29,9 +30,12 @@ FILE_ENCODING = "utf-8"
 FONTS = load_fonts()
 
 
-def generate_output_filename(city, theme_name, output_format):
+def generate_output_filename(city, theme_name, output_format, preview=False):
     """
     Generate unique output filename with city, theme, and datetime.
+
+    Preview renders get a '_preview' marker before the extension so drafts
+    are easy to spot (and delete) next to full-resolution posters.
     """
     if not os.path.exists(POSTERS_DIR):
         os.makedirs(POSTERS_DIR)
@@ -39,7 +43,8 @@ def generate_output_filename(city, theme_name, output_format):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     city_slug = city.lower().replace(" ", "_")
     ext = output_format.lower()
-    filename = f"{city_slug}_{theme_name}_{timestamp}.{ext}"
+    suffix = "_preview" if preview else ""
+    filename = f"{city_slug}_{theme_name}_{timestamp}{suffix}.{ext}"
     return os.path.join(POSTERS_DIR, filename)
 
 
@@ -226,6 +231,70 @@ Examples:
         choices=["png", "svg", "pdf"],
         help="Output format for the poster (default: png)",
     )
+    parser.add_argument(
+        "--preset",
+        "-p",
+        type=str,
+        metavar="PRESET",
+        help=f"Output size preset: {', '.join(sorted(PRESETS))}",
+    )
+    parser.add_argument(
+        "--pixels",
+        type=str,
+        help="Exact pixel output, e.g. 1920x1080 (overrides --preset)",
+    )
+    parser.add_argument(
+        "--dpi",
+        type=int,
+        default=DEFAULT_DPI,
+        help=f"Output DPI (default: {DEFAULT_DPI})",
+    )
+    parser.add_argument(
+        "--orientation",
+        choices=["portrait", "landscape"],
+        help="Force orientation (swaps preset/pixel dimensions if needed)",
+    )
+    parser.add_argument(
+        "--network-type",
+        dest="network_type",
+        choices=["all", "drive", "bike", "walk"],
+        default="all",
+        help="OSM network type (drive is much faster for large cities)",
+    )
+    parser.add_argument(
+        "--preview",
+        action="store_true",
+        help="Fast low-resolution draft (96 DPI, PNG only)",
+    )
+    parser.add_argument("--logo", type=str, help="Path to a logo image (PNG/JPEG)")
+    parser.add_argument(
+        "--logo-position",
+        dest="logo_position",
+        choices=list(LOGO_POSITIONS),
+        default="above-title",
+        help="Logo anchor position (default: above-title)",
+    )
+    parser.add_argument(
+        "--logo-size",
+        dest="logo_size",
+        type=float,
+        default=0.12,
+        help="Logo width as fraction of poster width, 0-1 (default: 0.12)",
+    )
+    parser.add_argument(
+        "--logo-opacity",
+        dest="logo_opacity",
+        type=float,
+        default=1.0,
+        help="Logo opacity 0..1 (default: 1.0)",
+    )
+    parser.add_argument(
+        "--text-position",
+        dest="text_position",
+        choices=["bottom", "top", "none"],
+        default="bottom",
+        help="Text block position (none = wallpaper mode)",
+    )
 
     args = parser.parse_args()
 
@@ -257,6 +326,57 @@ Examples:
         )
         args.height = 20.0
 
+    # Resolve output size and overlay options before any network access so
+    # bad arguments fail fast with a friendly message.
+    if args.dpi <= 0:
+        print("Error: --dpi must be a positive integer.")
+        sys.exit(1)
+
+    try:
+        size = resolve_size(
+            preset=args.preset,
+            pixels=args.pixels,
+            width_in=args.width,
+            height_in=args.height,
+            dpi=args.dpi,
+            orientation=args.orientation,
+        )
+    except ValueError as e:
+        print(f"Error: {e}")
+        sys.exit(1)
+
+    px_width = round(size.width_in * size.dpi)
+    px_height = round(size.height_in * size.dpi)
+    if px_width > MAX_PIXELS_PER_SIDE or px_height > MAX_PIXELS_PER_SIDE:
+        print(
+            f"Error: {px_width}x{px_height} px at {args.dpi} DPI exceeds the maximum of "
+            f"{MAX_PIXELS_PER_SIDE} px per side. Reduce --dpi, --width or --height."
+        )
+        sys.exit(1)
+
+    logo = None
+    if args.logo:
+        if not os.path.isfile(args.logo):
+            print(f"Error: logo file not found: {args.logo}")
+            sys.exit(1)
+        if not 0.0 < args.logo_size <= 1.0:
+            print("Error: --logo-size must be greater than 0 and at most 1.")
+            sys.exit(1)
+        if not 0.0 <= args.logo_opacity <= 1.0:
+            print("Error: --logo-opacity must be between 0 and 1.")
+            sys.exit(1)
+        logo = LogoSpec(
+            path=args.logo,
+            position=args.logo_position,
+            size=args.logo_size,
+            opacity=args.logo_opacity,
+        )
+
+    preview = args.preview
+    if preview and args.format != "png":
+        print("⚠ --preview only applies to PNG output; ignoring.")
+        preview = False
+
     available_themes = get_available_themes()
     if not available_themes:
         print("No themes found in 'themes/' directory.")
@@ -282,7 +402,13 @@ Examples:
         if not custom_fonts:
             print(f"⚠ Failed to load '{args.font_family}', falling back to Roboto")
 
-    size = resolve_size(width_in=args.width, height_in=args.height)
+    # Load and validate every theme up front: a broken theme file should not
+    # surface only after geocoding and fetching the map data.
+    try:
+        loaded_themes = {name: load_theme(name) for name in themes_to_generate}
+    except ThemeError as e:
+        print(f"Error: {e}")
+        sys.exit(1)
 
     # Get coordinates and generate poster
     try:
@@ -295,8 +421,9 @@ Examples:
             coords = get_coordinates(args.city, args.country)
 
         for theme_name in themes_to_generate:
-            theme = load_theme(theme_name)
-            output_file = generate_output_filename(args.city, theme_name, args.format)
+            output_file = generate_output_filename(
+                args.city, theme_name, args.format, preview=preview
+            )
             create_poster(
                 args.city,
                 args.country,
@@ -304,8 +431,12 @@ Examples:
                 args.distance,
                 output_file,
                 args.format,
-                theme,
+                loaded_themes[theme_name],
                 size,
+                network_type=args.network_type,
+                text_position=args.text_position,
+                logo=logo,
+                preview=preview,
                 country_label=args.country_label,
                 display_city=args.display_city,
                 display_country=args.display_country,
