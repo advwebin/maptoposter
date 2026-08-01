@@ -25,6 +25,18 @@ else:
 WATER_TAGS = {"natural": ["water", "bay", "strait"], "waterway": "riverbank"}
 PARK_TAGS = {"leisure": "park", "landuse": "grass"}
 
+# Do NOT raise this. The public Overpass API grants exactly 2 concurrent slots per IP
+# (its /api/status reports "Rate limit: 2"). Exceeding that does not queue politely: OSMnx's
+# _get_overpass_pause() asks the server how long until a slot frees and then sleeps for that
+# long, per thread, with no client-side coordination. Measured cold on identical queries
+# (Bruges, dist=700): 3 workers took 70-79s versus 10s fully sequential.
+#
+# Caveat for whoever tunes this next: even 2 workers is not reliably faster than sequential
+# against the public endpoint, because the slot allowance is shared with the pause probes and
+# shrinks as a client accumulates rate-limit debt. Re-measure before assuming concurrency helps.
+# The dependable speed win in this module is the persistent response cache, not the threads.
+MAX_FETCH_WORKERS = 2
+
 
 class CacheError(Exception):
     """
@@ -163,14 +175,20 @@ def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
 
 
 def fetch_all(point, dist, network_type="all"):
-    """Fetch streets, water, and parks concurrently. Returns (graph, water, parks)."""
+    """
+    Fetch streets, water, and parks concurrently. Returns (graph, water, parks).
+
+    Runs at most MAX_FETCH_WORKERS requests in flight (see the note on that constant).
+    The graph is submitted first because it is the slowest and largest query, so it
+    starts immediately while the third task waits for a free worker.
+    """
     with tqdm(
         total=3,
         desc="Fetching map data",
         unit="step",
         bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt}",
     ) as pbar:
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=MAX_FETCH_WORKERS) as pool:
             futures = {
                 pool.submit(fetch_graph, point, dist, network_type=network_type): "streets",
                 pool.submit(fetch_features, point, dist, WATER_TAGS, "water"): "water",
