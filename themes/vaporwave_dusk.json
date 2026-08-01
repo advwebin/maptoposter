@@ -1,0 +1,15 @@
+{
+  "name": "Vaporwave Dusk",
+  "description": "The road hierarchy runs a hot-pink-to-cyan gradient across deep violet, with chrome-lavender type over an electric-blue lagoon - an 80s airbrush sunset mapped onto a street grid",
+  "bg": "#221041",
+  "text": "#D9CFF2",
+  "gradient_color": "#221041",
+  "water": "#1B2A63",
+  "parks": "#10474A",
+  "road_motorway": "#FF5FD1",
+  "road_primary": "#D163DC",
+  "road_secondary": "#9270E4",
+  "road_tertiary": "#2C7D9E",
+  "road_residential": "#1F5F78",
+  "road_default": "#2C7D9E"
+}

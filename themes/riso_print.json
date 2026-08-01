@@ -1,0 +1,15 @@
+{
+  "name": "Riso Print",
+  "description": "Two inks on cream stock - federal blue flooded for water and stepped down in halftone tints for the street grid, fluorescent red saved for the motorways",
+  "bg": "#F1E8D5",
+  "text": "#2B3A80",
+  "gradient_color": "#F1E8D5",
+  "water": "#4C5FA0",
+  "parks": "#F2C4B8",
+  "road_motorway": "#F0453A",
+  "road_primary": "#33448C",
+  "road_secondary": "#6272B0",
+  "road_tertiary": "#93A0CB",
+  "road_residential": "#B3BEDB",
+  "road_default": "#93A0CB"
+}

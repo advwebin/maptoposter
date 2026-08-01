@@ -1,0 +1,15 @@
+{
+  "name": "Nordic Light",
+  "description": "Cool blue-gray streets on warm paper white, with deep fjord water and lichen parks - Scandinavian restraint, nothing louder than it needs to be",
+  "bg": "#F3F0EA",
+  "text": "#37444F",
+  "gradient_color": "#F3F0EA",
+  "water": "#93B7C2",
+  "parks": "#D2D9C7",
+  "road_motorway": "#414D59",
+  "road_primary": "#5B6874",
+  "road_secondary": "#6C7883",
+  "road_tertiary": "#8A959E",
+  "road_residential": "#BAC2C9",
+  "road_default": "#8A959E"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Deep Sea",
+  "description": "Bioluminescent cyan-to-teal streets glowing over ink navy, with water sunk darker than the land and kelp-green parks - the city read as a bathyal chart",
+  "bg": "#0C2140",
+  "text": "#CDEDF0",
+  "gradient_color": "#0C2140",
+  "water": "#030C17",
+  "parks": "#0E3B31",
+  "road_motorway": "#63F2DF",
+  "road_primary": "#2FD2C6",
+  "road_secondary": "#1FAAAE",
+  "road_tertiary": "#187F8E",
+  "road_residential": "#14586A",
+  "road_default": "#187F8E"
+}
