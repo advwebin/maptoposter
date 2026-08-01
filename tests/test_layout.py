@@ -3,12 +3,16 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pytest  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from layout import (  # noqa: E402
+    LogoSpec,
+    compute_logo_box,
     compute_text_layout,
     fit_title_size,
     format_coords,
     is_latin_script,
+    place_logo,
 )
 
 
@@ -74,4 +78,39 @@ def test_fit_title_shrinks_long_names():
     long = fit_title_size(fig, ax, "L  L  A  N  F  A  I  R  P  W  L  L  G  W  Y  N  G  Y  L  L", None, 60)
     assert short == 60
     assert long < 60
+    plt.close(fig)
+
+
+def test_logo_box_corners():
+    x0, y0 = compute_logo_box("top-left", 0.12, 0.08)
+    assert x0 == pytest.approx(0.03) and y0 == pytest.approx(1 - 0.03 - 0.08)
+    x0, y0 = compute_logo_box("bottom-right", 0.12, 0.08)
+    assert x0 == pytest.approx(1 - 0.03 - 0.12) and y0 == pytest.approx(0.03)
+    x0, y0 = compute_logo_box("top-center", 0.12, 0.08)
+    assert x0 == pytest.approx((1 - 0.12) / 2)
+
+
+def test_logo_box_above_title():
+    x0, y0 = compute_logo_box("above-title", 0.2, 0.1, title_y=0.14)
+    assert x0 == pytest.approx(0.4)
+    assert y0 == pytest.approx(0.14 + 0.035)
+
+
+def test_logo_box_above_title_without_text_block():
+    _, y0 = compute_logo_box("above-title", 0.2, 0.1, title_y=None)
+    assert y0 == pytest.approx(0.07 + 0.035)
+
+
+def test_logo_box_rejects_unknown_position():
+    with pytest.raises(ValueError, match="top-left"):
+        compute_logo_box("middle", 0.1, 0.1)
+
+
+def test_place_logo_adds_axes(tmp_path):
+    logo_path = tmp_path / "logo.png"
+    Image.new("RGBA", (200, 100), (255, 0, 0, 128)).save(logo_path)
+    fig, ax = plt.subplots(figsize=(12, 16))
+    n_axes_before = len(fig.axes)
+    place_logo(fig, LogoSpec(path=str(logo_path)), 12, 16, title_y=0.14)
+    assert len(fig.axes) == n_axes_before + 1
     plt.close(fig)

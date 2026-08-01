@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from matplotlib.font_manager import FontProperties
+from PIL import Image
 
 # Base font sizes at unit scale (min(width, height) == 12 in)
 BASE_MAIN = 60
@@ -19,6 +20,13 @@ _TITLE_Y_IN = 2.24
 _GRADIENT_EXTENT_IN = 4.0
 
 MAX_TITLE_WIDTH_FRAC = 0.9
+
+LOGO_POSITIONS = (
+    "top-left", "top-center", "top-right",
+    "bottom-left", "bottom-right", "above-title",
+)
+_LOGO_MARGIN = 0.03
+_ABOVE_TITLE_GAP = 0.035
 
 
 @dataclass(frozen=True)
@@ -116,3 +124,43 @@ def fit_title_size(fig, ax, text, font_path, base_size, max_width_frac=MAX_TITLE
             break
         size = max(size * max_width_px / width_px, 8)
     return size
+
+
+@dataclass(frozen=True)
+class LogoSpec:
+    path: str
+    position: str = "above-title"
+    size: float = 0.12
+    opacity: float = 1.0
+
+
+def compute_logo_box(position, w_frac, h_frac, title_y=None):
+    """Figure-fraction (x0, y0) lower-left corner for a logo of w_frac x h_frac."""
+    m = _LOGO_MARGIN
+    if position == "top-left":
+        return (m, 1 - m - h_frac)
+    if position == "top-center":
+        return ((1 - w_frac) / 2, 1 - m - h_frac)
+    if position == "top-right":
+        return (1 - m - w_frac, 1 - m - h_frac)
+    if position == "bottom-left":
+        return (m, m)
+    if position == "bottom-right":
+        return (1 - m - w_frac, m)
+    if position == "above-title":
+        base = title_y if title_y is not None else 0.07
+        return ((1 - w_frac) / 2, base + _ABOVE_TITLE_GAP)
+    raise ValueError(
+        f"Unknown logo position '{position}'. Available: {', '.join(LOGO_POSITIONS)}"
+    )
+
+
+def place_logo(fig, spec, width_in, height_in, title_y=None):
+    """Place a logo image on the figure as a dedicated inset axes (zorder above text)."""
+    image = Image.open(spec.path).convert("RGBA")
+    w_frac = spec.size
+    h_frac = w_frac * (image.height / image.width) * (width_in / height_in)
+    x0, y0 = compute_logo_box(spec.position, w_frac, h_frac, title_y)
+    logo_ax = fig.add_axes((x0, y0, w_frac, h_frac), zorder=12)
+    logo_ax.imshow(image, alpha=spec.opacity)
+    logo_ax.axis("off")
