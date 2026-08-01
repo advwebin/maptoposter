@@ -56,6 +56,15 @@ def test_graph_cache_key_includes_network_type(tmp_path, monkeypatch):
     assert result == sentinel
 
 
+def test_get_coordinates_regeocodes_when_cache_is_corrupt(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    (tmp_path / "coords_venice_italy.pkl").write_bytes(b"not a pickle")
+    monkeypatch.setattr(osm_fetch.ox.geocoder, "geocode", lambda q: (45.4372, 12.3346))
+    assert get_coordinates("Venice", "Italy") == (45.4372, 12.3346)
+    # The bad entry is replaced, so the next call is a normal hit.
+    assert cache_get("coords_venice_italy") == (45.4372, 12.3346)
+
+
 def test_fetch_graph_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
     (tmp_path / "graph_1.0_2.0_5000_all.pkl").write_bytes(b"not a pickle")

@@ -6,10 +6,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 import networkx as nx  # noqa: E402
 import pytest  # noqa: E402
 
+from layout import compute_text_layout  # noqa: E402
 from render import (  # noqa: E402
     create_gradient_fade,
     get_edge_colors_by_type,
     get_edge_widths_by_type,
+    gradient_locations,
 )
 
 THEME = {
@@ -67,3 +69,15 @@ def test_gradient_top_extent_ends_at_axis_ceiling():
     bottom, top = _gradient_extent("top", 0.3)
     assert bottom == pytest.approx(70.0)
     assert top == pytest.approx(100.0)
+
+
+def test_visible_text_frames_the_poster_with_both_fades():
+    # Legacy frame: both edges fade whenever a text block is drawn, wherever it sits.
+    assert gradient_locations(compute_text_layout(12, 16, "bottom")) == ("bottom", "top")
+    assert gradient_locations(compute_text_layout(12, 16, "top")) == ("bottom", "top")
+
+
+def test_no_text_means_no_fades():
+    # text_position="none" is the wallpaper case: nothing for a scrim to sit under.
+    assert compute_text_layout(12, 16, "none") is None
+    assert gradient_locations(None) == ()

@@ -180,6 +180,18 @@ def get_crop_limits(g_proj, center_lat_lon, fig, dist):
     )
 
 
+def gradient_locations(lay):
+    """
+    Edges that get a fade for a given text layout.
+
+    Both edges whenever a text block is visible (top or bottom) — that framing is
+    the legacy look and the poster reads as unbalanced without it. The wallpaper
+    case (text_position="none") gets no fade at all: with no text to sit on, the
+    scrim has nothing to do.
+    """
+    return () if lay is None else ("bottom", "top")
+
+
 def _font(font_path, size, fallback_weight="normal"):
     """FontProperties for a bundled/downloaded font, or a monospace fallback."""
     if font_path:
@@ -292,12 +304,12 @@ def create_poster(
     scale_factor = min(height, width) / 12.0
     lay = compute_text_layout(width, height, text_position)
 
-    if lay is not None:
-        # Layer 3: the gradient is the scrim the text sits on, so it follows the text.
-        location = "top" if lay.at_top else "bottom"
-        create_gradient_fade(ax, theme["gradient_color"], location=location,
+    # Layer 3: gradients (see gradient_locations for which edges and why)
+    for edge in gradient_locations(lay):
+        create_gradient_fade(ax, theme["gradient_color"], location=edge,
                              extent_frac=lay.gradient_frac, zorder=10)
 
+    if lay is not None:
         font_path_bold = fonts["bold"] if fonts else None
         font_path_light = fonts["light"] if fonts else None
         font_path_regular = fonts["regular"] if fonts else None

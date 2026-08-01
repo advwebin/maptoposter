@@ -124,7 +124,7 @@ def cache_get_or_miss(key: str):
 def get_coordinates(city, country):
     """City/country -> (lat, lon) via OSMnx's cached, rate-limited Nominatim geocoder."""
     key = f"coords_{city.lower()}_{country.lower()}"
-    cached = cache_get(key)
+    cached = cache_get_or_miss(key)
     if cached:
         print(f"✓ Using cached coordinates for {city}, {country}")
         return cached
