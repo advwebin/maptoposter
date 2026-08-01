@@ -8,39 +8,23 @@ high-quality poster-ready images with roads, water features, and parks.
 """
 
 import argparse
-import asyncio
 import json
 import os
-import pickle
 import sys
-import time
 from datetime import datetime
-from pathlib import Path
-from typing import cast
 
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 import osmnx as ox
-from geopandas import GeoDataFrame
-from geopy.geocoders import Nominatim
 from lat_lon_parser import parse
 from matplotlib.font_manager import FontProperties
-from networkx import MultiDiGraph
 from shapely.geometry import Point
 from tqdm import tqdm
 
 from font_management import load_fonts
+from osm_fetch import fetch_features, fetch_graph, get_coordinates
 from themes import get_available_themes, load_theme
-
-
-class CacheError(Exception):
-    """Raised when a cache operation fails."""
-
-
-CACHE_DIR_PATH = os.environ.get("CACHE_DIR", "cache")
-CACHE_DIR = Path(CACHE_DIR_PATH)
-CACHE_DIR.mkdir(exist_ok=True)
 
 THEMES_DIR = "themes"
 FONTS_DIR = "fonts"
@@ -49,64 +33,6 @@ POSTERS_DIR = "posters"
 FILE_ENCODING = "utf-8"
 
 FONTS = load_fonts()
-
-
-def _cache_path(key: str) -> str:
-    """
-    Generate a safe cache file path from a cache key.
-
-    Args:
-        key: Cache key identifier
-
-    Returns:
-        Path to cache file with .pkl extension
-    """
-    safe = key.replace(os.sep, "_")
-    return os.path.join(CACHE_DIR, f"{safe}.pkl")
-
-
-def cache_get(key: str):
-    """
-    Retrieve a cached object by key.
-
-    Args:
-        key: Cache key identifier
-
-    Returns:
-        Cached object if found, None otherwise
-
-    Raises:
-        CacheError: If cache read operation fails
-    """
-    try:
-        path = _cache_path(key)
-        if not os.path.exists(path):
-            return None
-        with open(path, "rb") as f:
-            return pickle.load(f)
-    except Exception as e:
-        raise CacheError(f"Cache read failed: {e}") from e
-
-
-def cache_set(key: str, value):
-    """
-    Store an object in the cache.
-
-    Args:
-        key: Cache key identifier
-        value: Object to cache (must be picklable)
-
-    Raises:
-        CacheError: If cache write operation fails
-    """
-    try:
-        if not os.path.exists(CACHE_DIR):
-            os.makedirs(CACHE_DIR)
-        path = _cache_path(key)
-        with open(path, "wb") as f:
-            pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
-    except Exception as e:
-        raise CacheError(f"Cache write failed: {e}") from e
 
 
 # Font loading now handled by font_management.py module
@@ -268,60 +194,6 @@ def get_edge_widths_by_type(g):
     return edge_widths
 
 
-def get_coordinates(city, country):
-    """
-    Fetches coordinates for a given city and country using geopy.
-    Includes rate limiting to be respectful to the geocoding service.
-    """
-    coords = f"coords_{city.lower()}_{country.lower()}"
-    cached = cache_get(coords)
-    if cached:
-        print(f"✓ Using cached coordinates for {city}, {country}")
-        return cached
-
-    print("Looking up coordinates...")
-    geolocator = Nominatim(user_agent="city_map_poster", timeout=10)
-
-    # Add a small delay to respect Nominatim's usage policy
-    time.sleep(1)
-
-    try:
-        location = geolocator.geocode(f"{city}, {country}")
-    except Exception as e:
-        raise ValueError(f"Geocoding failed for {city}, {country}: {e}") from e
-
-    # If geocode returned a coroutine in some environments, run it to get the result.
-    if asyncio.iscoroutine(location):
-        try:
-            location = asyncio.run(location)
-        except RuntimeError as exc:
-            # If an event loop is already running, try using it to complete the coroutine.
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                # Running event loop in the same thread; raise a clear error.
-                raise RuntimeError(
-                    "Geocoder returned a coroutine while an event loop is already running. "
-                    "Run this script in a synchronous environment."
-                ) from exc
-            location = loop.run_until_complete(location)
-
-    if location:
-        # Use getattr to safely access address (helps static analyzers)
-        addr = getattr(location, "address", None)
-        if addr:
-            print(f"✓ Found: {addr}")
-        else:
-            print("✓ Found location (address not available)")
-        print(f"✓ Coordinates: {location.latitude}, {location.longitude}")
-        try:
-            cache_set(coords, (location.latitude, location.longitude))
-        except CacheError as e:
-            print(e)
-        return (location.latitude, location.longitude)
-
-    raise ValueError(f"Could not find coordinates for {city}, {country}")
-
-
 def get_crop_limits(g_proj, center_lat_lon, fig, dist):
     """
     Crop inward to preserve aspect ratio while guaranteeing
@@ -356,79 +228,6 @@ def get_crop_limits(g_proj, center_lat_lon, fig, dist):
         (center_x - half_x, center_x + half_x),
         (center_y - half_y, center_y + half_y),
     )
-
-
-def fetch_graph(point, dist) -> MultiDiGraph | None:
-    """
-    Fetch street network graph from OpenStreetMap.
-
-    Uses caching to avoid redundant downloads. Fetches all network types
-    within the specified distance from the center point.
-
-    Args:
-        point: (latitude, longitude) tuple for center point
-        dist: Distance in meters from center point
-
-    Returns:
-        MultiDiGraph of street network, or None if fetch fails
-    """
-    lat, lon = point
-    graph = f"graph_{lat}_{lon}_{dist}"
-    cached = cache_get(graph)
-    if cached is not None:
-        print("✓ Using cached street network")
-        return cast(MultiDiGraph, cached)
-
-    try:
-        g = ox.graph_from_point(point, dist=dist, dist_type='bbox', network_type='all', truncate_by_edge=True)
-        # Rate limit between requests
-        time.sleep(0.5)
-        try:
-            cache_set(graph, g)
-        except CacheError as e:
-            print(e)
-        return g
-    except Exception as e:
-        print(f"OSMnx error while fetching graph: {e}")
-        return None
-
-
-def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
-    """
-    Fetch geographic features (water, parks, etc.) from OpenStreetMap.
-
-    Uses caching to avoid redundant downloads. Fetches features matching
-    the specified OSM tags within distance from center point.
-
-    Args:
-        point: (latitude, longitude) tuple for center point
-        dist: Distance in meters from center point
-        tags: Dictionary of OSM tags to filter features
-        name: Name for this feature type (for caching and logging)
-
-    Returns:
-        GeoDataFrame of features, or None if fetch fails
-    """
-    lat, lon = point
-    tag_str = "_".join(tags.keys())
-    features = f"{name}_{lat}_{lon}_{dist}_{tag_str}"
-    cached = cache_get(features)
-    if cached is not None:
-        print(f"✓ Using cached {name}")
-        return cast(GeoDataFrame, cached)
-
-    try:
-        data = ox.features_from_point(point, tags=tags, dist=dist)
-        # Rate limit between requests
-        time.sleep(0.3)
-        try:
-            cache_set(features, data)
-        except CacheError as e:
-            print(e)
-        return data
-    except Exception as e:
-        print(f"OSMnx error while fetching features: {e}")
-        return None
 
 
 def create_poster(
