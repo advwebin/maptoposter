@@ -41,9 +41,18 @@ def test_none_returns_none():
     assert compute_text_layout(12, 16, "none") is None
 
 
-def test_gradient_capped_for_short_posters():
-    lay = compute_text_layout(19.2, 3.6, "bottom")  # extreme banner
-    assert lay.gradient_frac <= 0.4
+def test_gradient_bounded_by_third():
+    # gradient_frac = 4*min(w,h)/(12*h): exactly 1/3 when h <= w,
+    # strictly less when h > w — never needs an artificial cap.
+    lay = compute_text_layout(19.2, 3.6, "bottom")  # extreme banner, h < w
+    assert lay.gradient_frac == pytest.approx(1 / 3)
+    portrait = compute_text_layout(12, 16, "bottom")
+    assert portrait.gradient_frac < 1 / 3
+
+
+def test_unknown_position_raises():
+    with pytest.raises(ValueError, match="bottom, top, or none"):
+        compute_text_layout(12, 16, "middle")
 
 
 def test_is_latin_script():

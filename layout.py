@@ -17,7 +17,6 @@ _COUNTRY_Y_IN = 1.60
 _DIVIDER_Y_IN = 2.00
 _TITLE_Y_IN = 2.24
 _GRADIENT_EXTENT_IN = 4.0
-_MAX_GRADIENT_FRAC = 0.4
 
 MAX_TITLE_WIDTH_FRAC = 0.9
 
@@ -50,7 +49,9 @@ def compute_text_layout(width_in, height_in, position="bottom"):
         "country": _COUNTRY_Y_IN * unit,
         "coords": _COORDS_Y_IN * unit,
     }
-    gradient_frac = min(_GRADIENT_EXTENT_IN * unit / height_in, _MAX_GRADIENT_FRAC)
+    # = 4*min(w, h)/(12*h), i.e. exactly 1/3 when h <= w and strictly
+    # less when h > w, so no artificial upper cap is needed.
+    gradient_frac = _GRADIENT_EXTENT_IN * unit / height_in
 
     if position == "bottom":
         fracs = {k: v / height_in for k, v in inches.items()}
