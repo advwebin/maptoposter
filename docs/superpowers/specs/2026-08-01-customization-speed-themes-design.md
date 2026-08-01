@@ -54,7 +54,7 @@ Replaces fixed axes-fraction text placement and char-count font heuristic.
 
 - Geocoding: replace `geopy` Nominatim + `time.sleep(1)` with `ox.geocoder.geocode()` (same Nominatim, built-in rate limiting + response caching). Keep existing pickle coordinate cache for compatibility.
 - Enable persistent OSMnx cache: `ox.settings.use_cache = True`, `ox.settings.cache_folder = ~/.cache/maptoposter` (overridable via `CACHE_DIR` env, current behavior preserved for the pickle cache).
-- Concurrent fetching: graph, water, parks via `ThreadPoolExecutor(max_workers=3)`. Wall time ≈ slowest fetch instead of the sum.
+- Concurrent fetching: graph, water, parks via `ThreadPoolExecutor(max_workers=2)`. The public Overpass API grants 2 concurrent slots per IP — a third in-flight request stalls on the status endpoint and is measured ~7× slower than sequential, so the pool is capped at 2 (graph submitted first). Wall time ≈ graph + max(water, parks) queueing instead of the full sum.
 - Rate-limit sleeps only on cache miss.
 - `--network-type all|drive|bike|walk` (default `all` — output unchanged by default). `drive` is 3–5× fewer edges on large metros. Cache key includes network type.
 - `--preview`: renders PNG at 96 DPI, skips nothing else. Filename gains `_preview` suffix. Ignored with a warning for `svg`/`pdf` (vector formats have no DPI benefit).

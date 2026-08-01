@@ -678,7 +678,7 @@ def fetch_all(point, dist, network_type="all"):
         unit="step",
         bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt}",
     ) as pbar:
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:  # Overpass grants 2 slots/IP; 3 in flight stalls
             futures = {
                 pool.submit(fetch_graph, point, dist, network_type=network_type): "streets",
                 pool.submit(fetch_features, point, dist, WATER_TAGS, "water"): "water",
