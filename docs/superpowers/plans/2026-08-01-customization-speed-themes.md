@@ -1237,8 +1237,10 @@ def create_poster(
     ...
 
     if logo is not None:
-        place_logo(fig, logo, width, height,
-                   title_y=lay.title_y if lay else None)
+        # above-title anchors to the bottom text block; with top or no text,
+        # fall back to the bottom-area default (title_y=None -> 0.07 base).
+        anchor_y = lay.title_y if (lay is not None and not lay.at_top) else None
+        place_logo(fig, logo, width, height, title_y=anchor_y)
 
     print(f"Saving to {output_file}...")
     fmt = output_format.lower()
