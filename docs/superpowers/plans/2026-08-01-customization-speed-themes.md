@@ -1447,7 +1447,7 @@ git commit -m "feat: CLI flags for presets, pixels, logo, text position, network
 # tests/test_new_themes.py
 import pytest
 
-from themes import REQUIRED_KEYS, contrast_ratio, load_theme
+from themes import REQUIRED_KEYS, contrast_ratio, get_available_themes, load_theme
 
 NEW_THEMES = [
     "art_deco", "nordic_light", "riso_print", "sakura", "desert_night",
