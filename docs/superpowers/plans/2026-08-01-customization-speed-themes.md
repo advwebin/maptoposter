@@ -1457,6 +1457,9 @@ NEW_THEMES = [
 
 @pytest.mark.parametrize("name", NEW_THEMES)
 def test_theme_exists_and_valid(name):
+    # load_theme falls back to terracotta for missing files, which would
+    # satisfy every assertion below — pin real existence first.
+    assert name in get_available_themes()
     theme = load_theme(name)
     assert theme.get("name"), f"{name} needs a display name"
     assert theme.get("description"), f"{name} needs a design rationale in description"
