@@ -56,6 +56,23 @@ def test_graph_cache_key_includes_network_type(tmp_path, monkeypatch):
     assert result == sentinel
 
 
+def test_fetch_graph_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    (tmp_path / "graph_1.0_2.0_5000_all.pkl").write_bytes(b"not a pickle")
+    monkeypatch.setattr(osm_fetch.ox, "graph_from_point", lambda *a, **kw: "FRESH")
+    assert osm_fetch.fetch_graph((1.0, 2.0), 5000) == "FRESH"
+    # The bad entry is replaced, so the next call is a normal hit.
+    assert cache_get("graph_1.0_2.0_5000_all") == "FRESH"
+
+
+def test_fetch_features_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    (tmp_path / "water_1.0_2.0_5000_natural_waterway.pkl").write_bytes(b"not a pickle")
+    monkeypatch.setattr(osm_fetch.ox, "features_from_point", lambda *a, **kw: "FRESH")
+    result = osm_fetch.fetch_features((1.0, 2.0), 5000, osm_fetch.WATER_TAGS, "water")
+    assert result == "FRESH"
+
+
 def test_fetch_all_returns_triple(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(osm_fetch, "fetch_graph", lambda p, d, network_type="all": "G")

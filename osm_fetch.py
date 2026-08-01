@@ -106,6 +106,21 @@ def cache_set(key: str, value):
         raise CacheError(f"Cache write failed: {e}") from e
 
 
+def cache_get_or_miss(key: str):
+    """
+    cache_get, but a corrupt or unreadable entry degrades to a miss.
+
+    fetch_all surfaces worker exceptions through future.result(), so a single
+    damaged .pkl would otherwise abort all three fetches. Refetching is always
+    a valid recovery: the cache is derived data.
+    """
+    try:
+        return cache_get(key)
+    except CacheError as e:
+        print(f"{e} — ignoring cached entry and refetching")
+        return None
+
+
 def get_coordinates(city, country):
     """City/country -> (lat, lon) via OSMnx's cached, rate-limited Nominatim geocoder."""
     key = f"coords_{city.lower()}_{country.lower()}"
@@ -132,7 +147,7 @@ def fetch_graph(point, dist, network_type="all") -> MultiDiGraph | None:
     """Fetch the street network, using the pickle cache when possible."""
     lat, lon = point
     key = f"graph_{lat}_{lon}_{dist}_{network_type}"
-    cached = cache_get(key)
+    cached = cache_get_or_miss(key)
     if cached is not None:
         print("✓ Using cached street network")
         return cast(MultiDiGraph, cached)
@@ -157,7 +172,7 @@ def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
     lat, lon = point
     tag_str = "_".join(tags.keys())
     key = f"{name}_{lat}_{lon}_{dist}_{tag_str}"
-    cached = cache_get(key)
+    cached = cache_get_or_miss(key)
     if cached is not None:
         print(f"✓ Using cached {name}")
         return cast(GeoDataFrame, cached)
@@ -174,7 +189,9 @@ def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
         return None
 
 
-def fetch_all(point, dist, network_type="all"):
+def fetch_all(
+    point, dist, network_type="all"
+) -> tuple[MultiDiGraph | None, GeoDataFrame | None, GeoDataFrame | None]:
     """
     Fetch streets, water, and parks concurrently. Returns (graph, water, parks).
 
