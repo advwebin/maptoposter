@@ -1,6 +1,6 @@
 import pytest
 
-from themes import REQUIRED_KEYS, contrast_ratio, load_theme
+from themes import REQUIRED_KEYS, contrast_ratio, get_available_themes, load_theme
 
 NEW_THEMES = [
     "art_deco", "nordic_light", "riso_print", "sakura", "desert_night",
@@ -10,6 +10,10 @@ NEW_THEMES = [
 
 @pytest.mark.parametrize("name", NEW_THEMES)
 def test_theme_exists_and_valid(name):
+    # Check the file is really on disk first: load_theme() silently falls back to
+    # the built-in terracotta theme for a missing file, and terracotta satisfies
+    # every assertion below, so without this the test passes for absent themes.
+    assert name in get_available_themes()
     theme = load_theme(name)
     assert theme.get("name"), f"{name} needs a display name"
     assert theme.get("description"), f"{name} needs a design rationale in description"
