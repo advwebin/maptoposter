@@ -19,6 +19,7 @@ VALID = {
 }
 
 PARKS_BG_DELTA_E_FLOOR = 15.0
+PARKS_ROAD_DELTA_E_FLOOR = 10.0
 
 
 def test_valid_theme_passes():
@@ -97,3 +98,16 @@ def test_every_theme_keeps_parks_visible_against_the_background():
         if distance < PARKS_BG_DELTA_E_FLOOR:
             too_flat.append(f"{name} (dE {distance:.1f})")
     assert not too_flat, "parks invisible against bg: " + ", ".join(sorted(too_flat))
+
+
+def test_every_theme_keeps_residential_roads_visible_over_parks():
+    # The bg floor alone is not enough: lifting parks off the background can
+    # push the fill straight into the residential stroke, so roads crossing a
+    # park vanish instead. Both floors have to hold at once.
+    swallowed = []
+    for name in get_available_themes():
+        theme = load_theme(name)
+        distance = delta_e(theme["parks"], theme["road_residential"])
+        if distance < PARKS_ROAD_DELTA_E_FLOOR:
+            swallowed.append(f"{name} (dE {distance:.1f})")
+    assert not swallowed, "residential roads lost in parks: " + ", ".join(sorted(swallowed))
