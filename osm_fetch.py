@@ -142,13 +142,25 @@ def cache_get_or_miss(key: str):
 
 # Substrings that identify the two causes worth wording differently in the UI.
 # Everything else is generic -- guessing wrong is worse than saying "something".
+#
+# Every marker here has to be long enough to be a sentence fragment rather than a
+# token, because these are matched against the whole message. "429" matched the
+# elapsed time in "timed out after 14290 ms" and the longitude in a bbox; "slot"
+# matched "__slots__ conflict". Both promoted an unrelated bug to "you are being
+# throttled, wait it out" -- the one piece of advice that costs the user minutes.
 _OFFLINE_MARKERS = (
     "failed to establish a new connection", "temporary failure in name resolution",
     "nodename nor servname", "name or service not known", "network is unreachable",
     "getaddrinfo failed", "connection reset", "connection refused",
+    # requests.exceptions.ConnectionError subclasses OSError, not the builtin
+    # ConnectionError, so isinstance below misses the commonest real failure --
+    # "Max retries exceeded (Caused by ...)" says nothing else we can match on.
+    # The classifier folds in type(exc).__name__, so the class name catches it.
+    "connectionerror",
 )
 _THROTTLED_MARKERS = (
-    "429", "too many requests", "rate limit", "slot", "pausing", "server load",
+    "too many requests", "rate limit", "slot available", "slot-limited",
+    "pausing", "server load",
 )
 
 

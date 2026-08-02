@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 import osm_fetch
@@ -72,9 +74,15 @@ def test_fetch_graph_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
     (tmp_path / "graph_1.0_2.0_5000_all.pkl").write_bytes(b"not a pickle")
     monkeypatch.setattr(osm_fetch.ox, "graph_from_point", lambda *a, **kw: "FRESH")
-    assert osm_fetch.fetch_graph((1.0, 2.0), 5000) == "FRESH"
+    events, progress = _recorder()
+    assert osm_fetch.fetch_graph((1.0, 2.0), 5000, progress=progress) == "FRESH"
     # The bad entry is replaced, so the next call is a normal hit.
     assert cache_get("graph_1.0_2.0_5000_all") == "FRESH"
+    # A corrupt entry degrades to a miss, so the event has to own up to the
+    # refetch: cached=True here would explain away a stage that really did
+    # spend a network round trip.
+    assert events == [("fetch_layer_done",
+                       {"layer": "streets", "cached": False, "ok": True, "error": None})]
 
 
 def test_fetch_features_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
@@ -229,6 +237,50 @@ def test_fetch_all_emits_fetch_start_then_one_event_per_layer(tmp_path, monkeypa
     assert layers == ["parks", "streets", "water"]
 
 
+def test_fetch_all_reports_layers_in_completion_order_not_submission_order(tmp_path, monkeypatch):
+    """
+    streets is submitted first and reported last.
+
+    The pool runs MAX_FETCH_WORKERS=2, so streets and water start together and
+    parks waits for a free worker -- which can only be water's, since streets is
+    made to block. Choreographed with an Event rather than sleeps so it is
+    deterministic and costs no wall clock. A stage list built from submission
+    order would announce streets first and then be lying for the whole duration
+    of the graph query, which is the slowest of the three in production.
+    """
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    parks_reported = threading.Event()
+    lock = threading.Lock()
+    events = []
+
+    def progress(name, payload):
+        with lock:  # emit fires from two worker threads
+            events.append((name, payload))
+        if payload.get("layer") == "parks":
+            parks_reported.set()
+
+    def blocking_graph(*a, **kw):
+        parks_reported.wait(timeout=10)
+        return "G"
+
+    monkeypatch.setattr(osm_fetch.ox, "graph_from_point", blocking_graph)
+    monkeypatch.setattr(osm_fetch.ox, "features_from_point", lambda *a, **kw: "F")
+    osm_fetch.fetch_all((1.0, 2.0), 667, progress=progress)
+
+    layer_events = [payload for name, payload in events if name == "fetch_layer_done"]
+    assert [payload["layer"] for payload in layer_events] == ["water", "parks", "streets"]
+    # Guards the degenerate pass: if the wait above ever timed out, fetch_graph
+    # would swallow the failure and still report streets last, but not as ok.
+    assert all(payload["ok"] for payload in layer_events)
+
+
+# requests.exceptions.ConnectionError subclasses OSError, NOT the builtin
+# ConnectionError, so the classifier's isinstance() check misses it entirely and
+# only the type *name* in the text catches it. Built with type() so the class is
+# genuinely named "ConnectionError" without shadowing the builtin in this module.
+RequestsConnectionError = type("ConnectionError", (OSError,), {})
+
+
 @pytest.mark.parametrize("exc,kind", [
     (OSError("Failed to establish a new connection: [Errno 8] nodename nor servname"), "offline"),
     (OSError("Temporary failure in name resolution"), "offline"),
@@ -237,6 +289,16 @@ def test_fetch_all_emits_fetch_start_then_one_event_per_layer(tmp_path, monkeypa
     (RuntimeError("Overpass server is slot-limited; pausing 180 seconds"), "throttled"),
     (RuntimeError("rate limit exceeded"), "throttled"),
     (ValueError("Found no graph nodes within the requested polygon"), "generic"),
+    # The real production shape of an unreachable Overpass: the message says
+    # nothing a marker would match, so the class name has to carry it.
+    (RequestsConnectionError("Max retries exceeded with url: /api/interpreter"), "offline"),
+    # Digits are not a classifier. A bare "429" marker matched an elapsed-time
+    # readout and a bbox coordinate, promoting both to "retry later, you are
+    # being throttled" -- advice that is wrong and that costs the user a wait.
+    (RuntimeError("Read timed out after 14290 ms"), "generic"),
+    (ValueError("Invalid bbox: 4.4295,51.9,4.5,52.0"), "generic"),
+    # "slot" as a bare substring hits ordinary Python vocabulary.
+    (TypeError("__slots__ conflict with class variable"), "generic"),
 ])
 def test_classify_fetch_error(exc, kind):
     assert osm_fetch.classify_fetch_error(exc) == kind
