@@ -1,0 +1,105 @@
+"""
+Every user-facing string the server returns, verbatim from UX spec §5.
+
+Messages are {"title", "body"} pairs because the spec bolds the leading
+sentence. Do not paraphrase, do not add exclamation marks, do not add "Please".
+"""
+
+
+def formatted(message: dict, **fields) -> dict:
+    """Fill a message template's placeholders, returning a fresh dict."""
+    return {key: value.format(**fields) for key, value in message.items()}
+
+
+GEOCODE_FAIL = {
+    "title": 'Couldn\'t find "{query}".',
+    "body": "Check the spelling, or try the country's usual English name.",
+}
+OFFLINE = {
+    "title": "No internet connection.",
+    "body": "maptoposter needs to download map data from OpenStreetMap.",
+}
+THROTTLED = {
+    "title": "OpenStreetMap is throttling this connection.",
+    "body": "Wait a minute and try again — loading several cities back-to-back "
+            "triggers this.",
+}
+FETCH_GENERIC = {
+    "title": "Couldn't download the map data.",
+    "body": "Something went wrong between here and OpenStreetMap.",
+}
+FETCH_ERROR_BY_KIND = {
+    "offline": OFFLINE,
+    "throttled": THROTTLED,
+    "generic": FETCH_GENERIC,
+}
+PARTIAL_LAYERS = {
+    "title": "Loaded — but water and parks didn't come back.",
+    "body": "The map is drawn without them.",
+}
+LOGO_UNREADABLE = {
+    "title": "Can't read that file.",
+    "body": "maptoposter takes PNG and JPEG. Try exporting it again as a PNG.",
+}
+LOGO_WRONG_TYPE = {
+    "title": "PNG or JPEG only.",
+    "body": "`{filename}` isn't supported yet.",
+}
+LOGO_HUGE = {
+    "title": "That's a very large image.",
+    "body": "It'll work, but it'll slow every re-render.",
+}
+JPEG_LOGO = {
+    "title": "",
+    "body": "JPEGs have no transparency — the logo will sit on a solid rectangle. "
+            "Export a PNG for a clean edge.",
+}
+OVER_PIXEL_CAP = {"title": "Maximum is 12,000 px per side.", "body": ""}
+OVER_INCH_CAP = {"title": "Maximum 20 in.", "body": ""}
+BAD_DPI = {"title": "DPI must be at least 1.", "body": ""}
+OVER_COMPUTED_CAP = {
+    "title": "{inches:g} in at {dpi} DPI is {pixels} px — over the {cap} px limit.",
+    "body": "",
+}
+# Not in §5: the spec's controls cannot produce a zero, but a hand-edited request can.
+PIXELS_POSITIVE = {"title": "Width and height must be at least 1 px.", "body": ""}
+FONT_NOT_FOUND = {
+    "title": "",
+    "body": 'Couldn\'t find "{family}" on Google Fonts — using Roboto.',
+}
+EXPORT_WRITE_FAIL = {
+    "title": "Couldn't save the file.",
+    "body": "Check that `posters/` exists and is writable.",
+}
+LARGE_AREA = {
+    "title": "Large area.",
+    "body": "Switching to Driving roads loads several times faster and still reads "
+            "as a city.",
+}
+VECTOR_SIZE = {
+    "title": "",
+    "body": "Heads up — this city has {edges} road segments. A vector file will be "
+            "large (tens of MB) and slow to open in some apps.",
+}
+STALE_MAP = {
+    "title": "",
+    "body": "Showing {city} at {distance} km. Your changes need a new download.",
+}
+CANCELLED = {
+    "title": "Stopped waiting.",
+    "body": "The download is finishing in the background — it'll be ready next time "
+            "you load {city}.",
+}
+LOGO_ANCHOR_MOVED = {
+    "title": "",
+    "body": 'Moved to bottom centre — "Above title" needs the title at the bottom.',
+}
+
+# §2.1 -- upper bound (exclusive) -> caption. None means "everything above".
+DISTANCE_ZONES = (
+    (4000, "Just the historic core"),
+    (7000, "Small or dense city — Venice, Amsterdam centre"),
+    (13000, "Medium city, focused downtown — Paris, Barcelona"),
+    (21000, "Whole metro area — Tokyo, Mumbai"),
+    (None, "Very large area — expect a slow first load"),
+)

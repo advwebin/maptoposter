@@ -5,12 +5,13 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Body, FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from ui.catalog import bootstrap_payload
+from ui.session import get_session
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_PORT = 8765
@@ -35,6 +36,11 @@ def create_app() -> FastAPI:
     @app.get("/api/bootstrap")
     def bootstrap() -> dict:
         return bootstrap_payload()
+
+    @app.post("/api/settings")
+    def settings(payload: dict = Body(default={})) -> dict:
+        """Every settings change round-trips here: the server owns needs_fetch (§9.2)."""
+        return get_session(app).apply_settings(payload)
 
     return app
 

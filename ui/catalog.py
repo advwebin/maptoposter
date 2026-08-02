@@ -8,11 +8,12 @@ from layout import LOGO_POSITIONS
 from osm_fetch import CACHE_DIR
 from presets import DEFAULT_DPI, PRESETS
 from themes import REQUIRED_KEYS, THEMES_DIR, contrast_ratio, validate_theme
+from ui.settings import DEFAULT_SETTINGS
 
-POSTERS_DIR = "posters"
-
-# Moved to ui/settings.py in Task 8; kept here so bootstrap has a defaults block.
-DEFAULT_SETTINGS: dict = {}
+# `maptoposter-ui` is a console script, so the cwd is wherever the user happened
+# to be standing. Anchor the output folder to the repo root -- the same place the
+# CLI writes to when run from a checkout -- rather than to that cwd.
+POSTERS_DIR = Path(__file__).resolve().parent.parent / "posters"
 
 # §2.2 -- three bands that map to what the file is *for*, in spec order.
 PRESET_BANDS = {
@@ -65,7 +66,8 @@ def theme_catalog() -> tuple[list[dict], list[dict]]:
     try:
         filenames = sorted(os.listdir(THEMES_DIR))
     except OSError:
-        # Wrong cwd, most likely. Task 8 anchors THEMES_DIR to the package root.
+        # THEMES_DIR is anchored to the repo root, so this now means the bundled
+        # themes are genuinely missing rather than merely out of reach.
         return [], [{"file": str(THEMES_DIR),
                      "message": f"themes directory not found: {os.path.abspath(THEMES_DIR)}"}]
     for filename in filenames:
@@ -153,6 +155,6 @@ def bootstrap_payload() -> dict:
         "suggestions": list(SUGGESTIONS),
         "recents": recent_places(),
         "cache_bytes": cache_size_bytes(),
-        "posters_dir": str(Path(POSTERS_DIR).resolve()),
+        "posters_dir": str(POSTERS_DIR),
         "defaults": dict(DEFAULT_SETTINGS),
     }
