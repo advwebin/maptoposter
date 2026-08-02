@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import Body, FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from ui.catalog import bootstrap_payload
@@ -49,6 +49,34 @@ def create_app() -> FastAPI:
         with session.lock:
             return session.apply_settings(payload)
 
+    @app.post("/api/load", status_code=202)
+    def load() -> JSONResponse:
+        """Start the OSM job, or say no. 409 is a state, not an error (§4.5)."""
+        if not get_session(app).start_load():
+            return JSONResponse({"kind": "busy"}, status_code=409)
+        return JSONResponse({"kind": "started"}, status_code=202)
+
+    @app.post("/api/load/layers", status_code=202)
+    def load_layers() -> JSONResponse:
+        if not get_session(app).retry_feature_layers():
+            return JSONResponse({"kind": "busy"}, status_code=409)
+        return JSONResponse({"kind": "started"}, status_code=202)
+
+    @app.get("/api/events")
+    def events() -> StreamingResponse:
+        """
+        The one progress channel. Long-lived; every job publishes into it.
+
+        X-Accel-Buffering is meaningless on loopback and harmless -- it is here
+        because an SSE stream behind any buffering proxy arrives in one lump at
+        the end, which is indistinguishable from the server having hung.
+        """
+        return StreamingResponse(
+            get_session(app).events.stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     return app
 
 
@@ -61,4 +89,8 @@ def main() -> None:
     if os.environ.get("MAPTOPOSTER_UI_NO_BROWSER") != "1":
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     print(f"maptoposter Studio -> {url}")
-    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="info")
+    # An open /api/events stream is a response that never completes, and uvicorn
+    # waits for in-flight responses before it runs lifespan shutdown -- so with a
+    # tab open, Ctrl-C would otherwise hang until a second Ctrl-C. Bound the wait.
+    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="info",
+                timeout_graceful_shutdown=3)
