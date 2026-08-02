@@ -12,6 +12,7 @@ from PIL import Image  # noqa: E402
 import render  # noqa: E402
 from layout import LogoSpec, compute_text_layout  # noqa: E402
 from presets import SizeSpec  # noqa: E402
+from progress import emit  # noqa: E402
 from render import (  # noqa: E402
     ATTRIBUTION_TEXT,
     PREVIEW_DPI,
@@ -272,8 +273,12 @@ def test_placeholder_renders_typography_without_a_graph(stub_osm):
         assert "0.0000° N / 0.0000° E" in texts
         assert ATTRIBUTION_TEXT in texts
         assert "plot_graph" not in stub_osm
+        # Both axes are asserted: the empty frame's inward cut to the poster
+        # aspect only shows up in x, and x alone pins _empty_map_frame's aspect
+        # branch (dropping it leaves the y assert green).
         ax = fig.axes[0]
         assert (ax.get_ylim()[1] - ax.get_ylim()[0]) / 2 == pytest.approx(667)
+        assert (ax.get_xlim()[1] - ax.get_xlim()[0]) / 2 == pytest.approx(667 * 12 / 16)
     finally:
         plt.close(fig)
 
@@ -342,3 +347,66 @@ def test_create_poster_fetches_renders_and_writes(monkeypatch, stub_osm, tiny_gr
                   THEME, SizeSpec(4.0, 6.0, 100, exact_pixels=True))
     assert out.exists()
     assert not plt.get_fignums(), "create_poster must close the figure it opened"
+
+
+def test_save_figure_normalises_an_uppercase_format(tmp_path):
+    # A server caller passing "PNG" must still get the dpi branch, and must be
+    # able to hand over a Path rather than a str.
+    fig, _ = plt.subplots(figsize=(2, 3))
+    out = tmp_path / "upper.png"
+    save_figure(fig, out, SizeSpec(2.0, 3.0, 300, exact_pixels=True), "PNG",
+                facecolor="#FFFFFF", preview=True)
+    plt.close(fig)
+    assert Image.open(out).size == (2 * PREVIEW_DPI, 3 * PREVIEW_DPI)
+
+
+def test_render_poster_figure_reports_the_edge_count_it_drew(
+    stub_osm, tiny_graph, progress_recorder
+):
+    data = FetchedData(graph=tiny_graph, water=None, parks=None, point=(45.4371908, 12.3345898))
+    fig = render_poster_figure(data, _options(), progress=progress_recorder)
+    plt.close(fig)
+    assert progress_recorder.events == ["render_start"]
+    assert progress_recorder.payload("render_start") == {
+        "edge_count": tiny_graph.number_of_edges()
+    }
+
+
+def test_placeholder_reports_a_zero_edge_count(stub_osm, progress_recorder):
+    data = FetchedData(graph=None, water=None, parks=None, point=(0.0, 0.0))
+    fig = render_poster_figure(data, _options(), progress=progress_recorder)
+    plt.close(fig)
+    assert progress_recorder.payload("render_start") == {"edge_count": 0}
+
+
+def test_save_figure_reports_the_save_stage(progress_recorder):
+    fig, _ = plt.subplots(figsize=(1, 1))
+    save_figure(fig, io.BytesIO(), SizeSpec(1.0, 1.0, 96, exact_pixels=True), "png",
+                facecolor="#FFFFFF", progress=progress_recorder)
+    plt.close(fig)
+    assert progress_recorder.events == ["save_start"]
+    assert progress_recorder.payload("save_start") == {"fmt": "png", "preview": False}
+
+
+def test_emit_without_a_callback_is_a_no_op():
+    emit(None, "render_start", edge_count=3)
+
+
+def test_a_failing_progress_callback_never_aborts_the_pipeline(stub_osm, tiny_graph, capsys):
+    # The Studio client closing its tab mid-render leaves an SSE queue whose
+    # put() raises. That must cost a stderr line, not the poster.
+    def boom(event, payload):
+        raise RuntimeError("SSE client vanished")
+
+    data = FetchedData(graph=tiny_graph, water=None, parks=None, point=(45.4371908, 12.3345898))
+    fig = render_poster_figure(data, _options(), progress=boom)
+    buffer = io.BytesIO()
+    try:
+        save_figure(fig, buffer, SizeSpec(1.0, 1.0, 96, exact_pixels=True), "png",
+                    facecolor="#FFFFFF", progress=boom)
+    finally:
+        plt.close(fig)
+    assert buffer.getvalue()[:8] == b"\x89PNG\r\n\x1a\n"
+    stderr = capsys.readouterr().err
+    assert "SSE client vanished" in stderr
+    assert "render_start" in stderr and "save_start" in stderr

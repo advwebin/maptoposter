@@ -40,6 +40,32 @@ def stub_osm(monkeypatch):
     return calls
 
 
+class _Recorder:
+    """A ProgressFn that keeps every (event, payload) pair it is handed."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, event, payload):
+        self.calls.append((event, payload))
+
+    @property
+    def events(self):
+        return [event for event, _ in self.calls]
+
+    def payload(self, event):
+        """The payload of the one occurrence of `event`; fails if there isn't exactly one."""
+        matches = [payload for name, payload in self.calls if name == event]
+        assert len(matches) == 1, f"expected exactly one {event!r}, got {len(matches)}"
+        return matches[0]
+
+
+@pytest.fixture
+def progress_recorder():
+    """Records the progress stages a pipeline emits, for asserting on the contract."""
+    return _Recorder()
+
+
 @pytest.fixture
 def tiny_graph():
     """Two edges near the Venice centre: one residential, one motorway."""

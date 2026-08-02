@@ -11,12 +11,24 @@ Event names are normative -- see the design spec:
     save_start, done, error{kind, message}
 """
 
+import sys
 from typing import Callable, Optional
 
 ProgressFn = Callable[[str, dict], None]
 
 
 def emit(progress: Optional[ProgressFn], event: str, **payload) -> None:
-    """Deliver one progress event, or do nothing when no callback is installed."""
-    if progress is not None:
+    """
+    Deliver one progress event, or do nothing when no callback is installed.
+
+    Telemetry never aborts the work it reports on. A Studio client that closes
+    the tab mid-render leaves an SSE queue whose put() raises, and that must not
+    take the half-drawn figure down with it, so callback failures are swallowed
+    with a one-line note on stderr.
+    """
+    if progress is None:
+        return
+    try:
         progress(event, payload)
+    except Exception as exc:  # deliberately broad -- see docstring
+        print(f"⚠ progress callback failed for '{event}': {exc}", file=sys.stderr)

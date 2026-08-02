@@ -1,5 +1,6 @@
 """Poster rendering: layer composition, typography, saving."""
 
+import os
 from dataclasses import dataclass
 from typing import IO, Union
 
@@ -410,7 +411,7 @@ def render_poster_figure(
 
 def save_figure(
     fig: Figure,
-    target: Union[str, "IO[bytes]"],
+    target: Union[str, "os.PathLike", "IO[bytes]"],
     size: SizeSpec,
     fmt: str,
     *,
@@ -421,10 +422,13 @@ def save_figure(
     """
     Write a figure to a path or a binary buffer.
 
-    `target` is anything matplotlib's savefig accepts: a path for the export
-    path, an io.BytesIO for the preview path. The figure is left open -- the
-    caller closes it.
+    `target` is anything matplotlib's savefig accepts: a str or Path for the
+    export path, an io.BytesIO for the preview path. The figure is left open --
+    the caller closes it.
+
+    `fmt` is case-insensitive; a caller passing "PNG" still gets the dpi branch.
     """
+    fmt = fmt.lower()
     emit(progress, "save_start", fmt=fmt, preview=preview)
     # Deliberately untyped values: dpi is an int and pad_inches a float, so a
     # dict[str, str] inferred from facecolor alone would not accept them.
@@ -507,7 +511,8 @@ def create_poster(
     )
     try:
         print(f"Saving to {output_file}...")
-        save_figure(fig, output_file, size, output_format.lower(),
+        # save_figure lower-cases fmt itself, so the CLI hands it over verbatim.
+        save_figure(fig, output_file, size, output_format,
                     facecolor=theme["bg"], preview=preview)
     finally:
         plt.close(fig)

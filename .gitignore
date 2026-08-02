@@ -1,5 +1,13 @@
 cache/*
 
+# Generated posters. posters/ is a tracked directory that fills up with every
+# run, so the outputs are ignored by extension rather than the directory itself
+# -- otherwise a stray `git add .` sweeps a few hundred MB of PNGs into history.
+posters/*.png
+posters/*.svg
+posters/*.pdf
+fonts/cache/
+
 # Virtual environments
 env/
 .env/
