@@ -31,6 +31,17 @@ PREVIEW_DPI = 96
 
 ATTRIBUTION_TEXT = "© OpenStreetMap contributors"
 
+# Text metrics, the divider rule and now road strokes all scale against a 12 inch
+# reference side. Road widths are matplotlib points (1/72 in) -- physical units --
+# so without this a 30x40 in poster draws the same 0.4 pt residential street as a
+# 12x16 in one and the whole network visually disappears.
+REFERENCE_SIDE_IN = 12.0
+
+
+def poster_scale_factor(width_in, height_in):
+    """Stroke and type scale for a poster, relative to the 12 in reference side."""
+    return min(width_in, height_in) / REFERENCE_SIDE_IN
+
 
 def create_gradient_fade(ax, color, location="bottom", extent_frac=0.25, zorder=10):
     """
@@ -114,10 +125,13 @@ def get_edge_colors_by_type(g, theme):
     return edge_colors
 
 
-def get_edge_widths_by_type(g):
+def get_edge_widths_by_type(g, scale=1.0):
     """
     Assigns line widths to edges based on road type.
     Major roads get thicker lines.
+
+    `scale` keeps road weight constant *relative to the poster* -- pass
+    poster_scale_factor(width_in, height_in). See REFERENCE_SIDE_IN.
     """
     edge_widths = []
 
@@ -139,7 +153,7 @@ def get_edge_widths_by_type(g):
         else:
             width = 0.4
 
-        edge_widths.append(width)
+        edge_widths.append(width * scale)
 
     return edge_widths
 
@@ -285,10 +299,12 @@ def create_poster(
     _plot_polygons(water, ax, g_proj, theme["water"], zorder=0.5)
     _plot_polygons(parks, ax, g_proj, theme["parks"], zorder=0.8)
 
-    # Layer 2: roads with hierarchy coloring
+    # Layer 2: roads with hierarchy coloring. scale_factor is computed here, not
+    # after the draw, because edge widths need it too (see REFERENCE_SIDE_IN).
     print("Applying road hierarchy colors...")
+    scale_factor = poster_scale_factor(width, height)
     edge_colors = get_edge_colors_by_type(g_proj, theme)
-    edge_widths = get_edge_widths_by_type(g_proj)
+    edge_widths = get_edge_widths_by_type(g_proj, scale=scale_factor)
 
     crop_xlim, crop_ylim = get_crop_limits(g_proj, point, fig, compensated_dist)
     ox.plot_graph(
@@ -300,8 +316,6 @@ def create_poster(
     ax.set_xlim(crop_xlim)
     ax.set_ylim(crop_ylim)
 
-    # Text metrics scale with the smaller dimension (reference 12 inches)
-    scale_factor = min(height, width) / 12.0
     lay = compute_text_layout(width, height, text_position)
 
     # Layer 3: gradients (see gradient_locations for which edges and why)

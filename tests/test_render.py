@@ -12,6 +12,7 @@ from render import (  # noqa: E402
     get_edge_colors_by_type,
     get_edge_widths_by_type,
     gradient_locations,
+    poster_scale_factor,
 )
 
 THEME = {
@@ -81,3 +82,37 @@ def test_no_text_means_no_fades():
     # text_position="none" is the wallpaper case: nothing for a scrim to sit under.
     assert compute_text_layout(12, 16, "none") is None
     assert gradient_locations(None) == ()
+
+
+def test_edge_widths_default_scale_matches_legacy():
+    # scale defaults to 1.0 so the 12x16 in CLI default renders byte-identically.
+    g = _graph("motorway", "primary", "secondary", "tertiary", "residential")
+    assert get_edge_widths_by_type(g) == [1.2, 1.0, 0.8, 0.6, 0.4]
+
+
+@pytest.mark.parametrize("scale,expected", [
+    (1.0, [1.2, 1.0, 0.8, 0.6, 0.4]),
+    (2.5, [3.0, 2.5, 2.0, 1.5, 1.0]),
+    (0.3, [0.36, 0.3, 0.24, 0.18, 0.12]),
+])
+def test_edge_widths_scale_linearly(scale, expected):
+    g = _graph("motorway", "primary", "secondary", "tertiary", "residential")
+    assert get_edge_widths_by_type(g, scale=scale) == pytest.approx(expected)
+
+
+def test_edge_widths_scale_applies_to_the_default_bucket():
+    g = _graph("footway")
+    assert get_edge_widths_by_type(g, scale=2.0) == pytest.approx([0.8])
+
+
+@pytest.mark.parametrize("width_in,height_in,expected", [
+    (12.0, 16.0, 1.0),            # CLI default -- must stay exactly 1.0
+    (16.0, 12.0, 1.0),            # landscape of the same poster
+    (11.693333, 16.536667, 0.974),  # preset a3
+    (30.0, 40.0, 2.5),            # --pixels 9000x12000, the reported bug
+    (24.0, 32.0, 2.0),            # --pixels 7200x9600
+    (4.0, 5.333333, 0.3333),      # --pixels 1200x1600, muddy in the other direction
+    (3.6, 6.4, 0.3),              # presets mobile / instagram-story
+])
+def test_poster_scale_factor_table(width_in, height_in, expected):
+    assert poster_scale_factor(width_in, height_in) == pytest.approx(expected, rel=1e-3)
