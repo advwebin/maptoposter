@@ -6,9 +6,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 import networkx as nx  # noqa: E402
 import pytest  # noqa: E402
 
+import render  # noqa: E402
 from layout import compute_text_layout  # noqa: E402
+from presets import SizeSpec  # noqa: E402
 from render import (  # noqa: E402
     create_gradient_fade,
+    create_poster,
     get_edge_colors_by_type,
     get_edge_widths_by_type,
     gradient_locations,
@@ -116,3 +119,40 @@ def test_edge_widths_scale_applies_to_the_default_bucket():
 ])
 def test_poster_scale_factor_table(width_in, height_in, expected):
     assert poster_scale_factor(width_in, height_in) == pytest.approx(expected, rel=1e-3)
+
+
+def _plot_graph_kwargs(monkeypatch, tmp_path, size):
+    """
+    Drive create_poster far enough to capture the ox.plot_graph call, offline.
+
+    Every collaborator that would touch the network, a real CRS or the font cache
+    is stubbed. text_position="none" skips the typography block entirely, so no
+    renderer and no font files are needed.
+    """
+    g = _graph("motorway", "primary", "secondary", "tertiary", "residential")
+    captured = {}
+
+    monkeypatch.setattr(render, "fetch_all", lambda *a, **kw: (g, None, None))
+    monkeypatch.setattr(render.ox, "project_graph", lambda graph: graph)
+    monkeypatch.setattr(render, "get_crop_limits", lambda *a, **kw: ((0.0, 1.0), (0.0, 1.0)))
+    monkeypatch.setattr(render.ox, "plot_graph", lambda *a, **kw: captured.update(kw))
+    monkeypatch.setattr(render.plt, "savefig", lambda *a, **kw: None)
+
+    create_poster(
+        "Testville", "Testland", (45.0, 12.0), 1000.0,
+        tmp_path / "out.png", "png", THEME, size,
+        text_position="none",
+    )
+    return captured
+
+
+def test_create_poster_scales_edge_widths_to_poster_size(monkeypatch, tmp_path):
+    # Regression guard on the *wiring*: dropping scale= at the call site must fail
+    # here even though get_edge_widths_by_type and poster_scale_factor stay green.
+    kwargs = _plot_graph_kwargs(monkeypatch, tmp_path, SizeSpec(30.0, 40.0, 300, exact_pixels=False))
+    assert kwargs["edge_linewidth"] == pytest.approx([3.0, 2.5, 2.0, 1.5, 1.0])
+
+
+def test_create_poster_leaves_the_default_size_at_legacy_widths(monkeypatch, tmp_path):
+    kwargs = _plot_graph_kwargs(monkeypatch, tmp_path, SizeSpec(12.0, 16.0, 300, exact_pixels=False))
+    assert kwargs["edge_linewidth"] == [1.2, 1.0, 0.8, 0.6, 0.4]
