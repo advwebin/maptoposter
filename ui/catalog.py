@@ -7,7 +7,7 @@ from pathlib import Path
 from layout import LOGO_POSITIONS
 from osm_fetch import CACHE_DIR
 from presets import DEFAULT_DPI, PRESETS
-from themes import THEMES_DIR, ThemeError, contrast_ratio, validate_theme
+from themes import REQUIRED_KEYS, THEMES_DIR, contrast_ratio, validate_theme
 
 POSTERS_DIR = "posters"
 
@@ -54,10 +54,21 @@ def theme_catalog() -> tuple[list[dict], list[dict]]:
     """
     (usable themes, broken files). A theme that fails validate_theme is omitted
     from the grid and reported as a footnote (§4.7) rather than crashing boot.
+
+    The except tuple is deliberately wide. ThemeError, json.JSONDecodeError and
+    UnicodeDecodeError (a latin-1 theme file) are all ValueError subclasses;
+    TypeError covers a scalar at the top level, where validate_theme's
+    `key not in theme` is the thing that blows up rather than the parse.
     """
     entries: list[dict] = []
     broken: list[dict] = []
-    for filename in sorted(os.listdir(THEMES_DIR)):
+    try:
+        filenames = sorted(os.listdir(THEMES_DIR))
+    except OSError:
+        # Wrong cwd, most likely. Task 8 anchors THEMES_DIR to the package root.
+        return [], [{"file": str(THEMES_DIR),
+                     "message": f"themes directory not found: {os.path.abspath(THEMES_DIR)}"}]
+    for filename in filenames:
         if not filename.endswith(".json"):
             continue
         key = filename[:-5]
@@ -66,10 +77,12 @@ def theme_catalog() -> tuple[list[dict], list[dict]]:
             with open(path, "r", encoding="utf-8") as handle:
                 theme = json.load(handle)
             validate_theme(theme, filename)
-        except (ThemeError, json.JSONDecodeError, OSError) as exc:
+        except (ValueError, TypeError, OSError) as exc:
             broken.append({"file": filename, "message": str(exc)})
             continue
-        colors = {k: v for k, v in theme.items() if k not in ("name", "description")}
+        # Allowlist, not exclusion: a theme carrying author/version keys must not
+        # leak them into the paint chips. validate_theme guarantees all 11 exist.
+        colors = {k: theme[k] for k in REQUIRED_KEYS}
         entries.append({
             "key": key,
             "name": theme.get("name", key),

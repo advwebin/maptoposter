@@ -1,7 +1,6 @@
 """Bootstrap catalogue tests. Offline: nothing here geocodes or fetches."""
 
 import json
-import os
 
 from fastapi.testclient import TestClient
 
@@ -10,7 +9,24 @@ from themes import REQUIRED_KEYS, get_available_themes
 from ui import catalog
 from ui.server import create_app
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# TrustedHostMiddleware rejects TestClient's default "testserver" Host, which is
+# the point of it -- so every client here speaks to the app as a loopback caller.
+BASE_URL = "http://127.0.0.1"
+
+VALID_THEME = {
+    "name": "Fixture", "description": "A valid fixture theme",
+    "bg": "#FFFFFF", "text": "#000000", "gradient_color": "#FFFFFF",
+    "water": "#C0C0C0", "parks": "#F0F0F0", "road_motorway": "#0A0A0A",
+    "road_primary": "#1A1A1A", "road_secondary": "#2A2A2A",
+    "road_tertiary": "#3A3A3A", "road_residential": "#4A4A4A",
+    "road_default": "#5A5A5A",
+}
+
+
+def _write_theme(directory, key, **overrides):
+    """Drop a valid theme into a monkeypatched THEMES_DIR, never the real one."""
+    theme = dict(VALID_THEME, **overrides)
+    (directory / f"{key}.json").write_text(json.dumps(theme), encoding="utf-8")
 
 
 def test_preset_catalog_covers_every_preset_exactly_once():
@@ -46,17 +62,58 @@ def test_check_glyph_colour_flips_on_dark_backgrounds():
     assert catalog.check_glyph_color("#000000") == "#FFFFFF"
 
 
-def test_theme_catalog_reports_broken_files_instead_of_raising():
-    path = os.path.join(REPO_ROOT, "themes", "_pytest_broken.json")
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump({"name": "Broken", "bg": "not-a-color"}, handle)
-    try:
-        entries, broken = catalog.theme_catalog()
-    finally:
-        os.remove(path)
-    assert [e["key"] for e in entries].count("_pytest_broken") == 0
-    assert broken and broken[0]["file"] == "_pytest_broken.json"
+def test_theme_catalog_reports_broken_files_instead_of_raising(tmp_path, monkeypatch):
+    monkeypatch.setattr(catalog, "THEMES_DIR", str(tmp_path))
+    _write_theme(tmp_path, "good")
+    (tmp_path / "broken.json").write_text(
+        json.dumps({"name": "Broken", "bg": "not-a-color"}), encoding="utf-8")
+    entries, broken = catalog.theme_catalog()
+    assert [e["key"] for e in entries] == ["good"]
+    assert [b["file"] for b in broken] == ["broken.json"]
     assert "bg" in broken[0]["message"]
+
+
+def test_theme_catalog_survives_a_theme_that_is_not_utf8(tmp_path, monkeypatch):
+    """A latin-1 file raises UnicodeDecodeError from json.load, not JSONDecodeError."""
+    monkeypatch.setattr(catalog, "THEMES_DIR", str(tmp_path))
+    _write_theme(tmp_path, "good")
+    latin1 = dict(VALID_THEME, description="café terrace")
+    (tmp_path / "latin1.json").write_bytes(
+        json.dumps(latin1, ensure_ascii=False).encode("latin-1"))
+    entries, broken = catalog.theme_catalog()
+    assert [e["key"] for e in entries] == ["good"]
+    assert [b["file"] for b in broken] == ["latin1.json"]
+    assert "utf-8" in broken[0]["message"]
+
+
+def test_theme_catalog_survives_a_scalar_json_theme(tmp_path, monkeypatch):
+    """Top-level `42` parses fine, then `key not in theme` raises TypeError."""
+    monkeypatch.setattr(catalog, "THEMES_DIR", str(tmp_path))
+    _write_theme(tmp_path, "good")
+    (tmp_path / "scalar.json").write_text("42", encoding="utf-8")
+    entries, broken = catalog.theme_catalog()
+    assert [e["key"] for e in entries] == ["good"]
+    assert [b["file"] for b in broken] == ["scalar.json"]
+
+
+def test_theme_catalog_reports_a_missing_themes_directory(tmp_path, monkeypatch):
+    """Launched from the wrong cwd, boot degrades to a footnote instead of a 500."""
+    missing = tmp_path / "nowhere"
+    monkeypatch.setattr(catalog, "THEMES_DIR", str(missing))
+    entries, broken = catalog.theme_catalog()
+    assert entries == []
+    assert len(broken) == 1
+    assert "themes directory not found" in broken[0]["message"]
+    assert str(missing) in broken[0]["message"]
+
+
+def test_theme_colors_carry_the_required_keys_and_nothing_else(tmp_path, monkeypatch):
+    """Extra keys in a user's theme file must not leak into the paint-chip payload."""
+    monkeypatch.setattr(catalog, "THEMES_DIR", str(tmp_path))
+    _write_theme(tmp_path, "extras", author="Ada", version=3)
+    entries, broken = catalog.theme_catalog()
+    assert broken == []
+    assert set(entries[0]["colors"]) == set(REQUIRED_KEYS)
 
 
 def test_recent_places_reads_coords_pickles(tmp_path, monkeypatch):
@@ -81,7 +138,7 @@ def test_cache_size_counts_every_file(tmp_path, monkeypatch):
 
 
 def test_bootstrap_endpoint_serves_the_catalogue():
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url=BASE_URL) as client:
         payload = client.get("/api/bootstrap").json()
     assert len(payload["themes"]) >= 26
     assert len(payload["presets"]) == 12
@@ -89,10 +146,23 @@ def test_bootstrap_endpoint_serves_the_catalogue():
     assert payload["logo_positions"][0] == "top-left"
     assert {chip["city"] for chip in payload["suggestions"]} >= {"Venice", "Paris"}
     assert payload["posters_dir"].endswith("posters")
+    assert all(set(theme["colors"]) == set(REQUIRED_KEYS) for theme in payload["themes"])
 
 
 def test_index_is_served_at_the_root():
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url=BASE_URL) as client:
         response = client.get("/")
     assert response.status_code == 200
     assert "maptoposter" in response.text
+
+
+def test_localhost_is_an_allowed_host():
+    with TestClient(create_app(), base_url="http://localhost:8765") as client:
+        assert client.get("/api/bootstrap").status_code == 200
+
+
+def test_a_foreign_host_header_is_rejected():
+    """DNS rebinding: binding 127.0.0.1 does not stop a browser resolving evil.com to it."""
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.get("/api/bootstrap", headers={"host": "evil.example.com"})
+    assert response.status_code == 400

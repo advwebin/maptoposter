@@ -6,6 +6,7 @@ import webbrowser
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -14,10 +15,17 @@ from ui.catalog import bootstrap_payload
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_PORT = 8765
 
+# Binding 127.0.0.1 keeps other machines out; it does not stop a page on the
+# public web resolving its own hostname to 127.0.0.1 and talking to this server
+# from the user's browser. /api/bootstrap already discloses filesystem paths and
+# the cities in the cache, so pin the Host header before uploads land.
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+
 
 def create_app() -> FastAPI:
     """Build the app. One process, one user, one session -- see ui/session.py."""
     app = FastAPI(title="maptoposter Studio", docs_url=None, redoc_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/")
