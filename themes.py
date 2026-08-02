@@ -5,7 +5,9 @@ import math
 import os
 import re
 
-THEMES_DIR = "themes"
+# Anchored to this file, not the cwd: `maptoposter-ui` is a console script that
+# can be launched from anywhere, and the bundled themes ship beside this module.
+THEMES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "themes")
 FILE_ENCODING = "utf-8"
 
 REQUIRED_KEYS = (

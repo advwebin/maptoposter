@@ -20,9 +20,8 @@ from layout import LOGO_POSITIONS, LogoSpec
 from osm_fetch import get_coordinates
 from presets import DEFAULT_DPI, MAX_PIXELS_PER_SIDE, PRESETS, resolve_size
 from render import create_poster
-from themes import ThemeError, get_available_themes, load_theme
+from themes import THEMES_DIR, ThemeError, get_available_themes, load_theme
 
-THEMES_DIR = "themes"
 POSTERS_DIR = "posters"
 
 FILE_ENCODING = "utf-8"
