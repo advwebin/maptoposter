@@ -1,11 +1,17 @@
 """Poster rendering: layer composition, typography, saving."""
 
+from dataclasses import dataclass
+from typing import IO, Union
+
 import matplotlib
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 import osmnx as ox
+from geopandas import GeoDataFrame
+from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
+from networkx import MultiDiGraph
 from shapely.geometry import Point
 
 from layout import (
@@ -22,6 +28,7 @@ from layout import (
 )
 from osm_fetch import fetch_all
 from presets import SizeSpec
+from progress import ProgressFn, emit
 
 # Rendering is headless and never opens a window. Agg also guarantees
 # fig.canvas.get_renderer(), which fit_title_size needs to measure the title.
@@ -245,6 +252,190 @@ def _plot_polygons(gdf, ax, g_proj, facecolor, zorder):
     polys.plot(ax=ax, facecolor=facecolor, edgecolor="none", zorder=zorder)
 
 
+@dataclass(frozen=True)
+class FetchedData:
+    """Everything one OSM job produces, ready to render any number of times."""
+
+    graph: MultiDiGraph | None
+    water: GeoDataFrame | None
+    parks: GeoDataFrame | None
+    point: tuple[float, float]
+    graph_proj: MultiDiGraph | None = None
+
+
+@dataclass(frozen=True)
+class RenderOptions:
+    """Everything that turns FetchedData into one specific poster."""
+
+    theme: dict
+    size: SizeSpec
+    dist: int
+    display_city: str
+    display_country: str
+    text_position: str = "bottom"
+    logo: LogoSpec | None = None
+    fonts: dict | None = None
+
+
+def _empty_map_frame(ax, width_in, height_in, dist):
+    """
+    Axes for the placeholder poster: real aspect, real crop maths, no roads.
+
+    Mirrors get_crop_limits' inward cut so the empty state has the same framing
+    a loaded city would, centred on (0, 0). No fake roads are drawn -- inventing
+    a city is a lie the user notices the moment they load a real one.
+    """
+    half_x = half_y = float(dist)
+    aspect = width_in / height_in
+    if aspect > 1:
+        half_y = half_x / aspect
+    else:
+        half_x = half_y * aspect
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlim(-half_x, half_x)
+    ax.set_ylim(-half_y, half_y)
+    ax.set_axis_off()
+
+
+def render_poster_figure(
+    data: FetchedData, options: RenderOptions, progress: ProgressFn | None = None
+) -> Figure:
+    """
+    Assemble one poster figure from already-fetched data.
+
+    Pure with respect to the network and the filesystem: no fetching, no saving.
+    The caller owns the returned figure and must plt.close() it.
+
+    data.graph may be None -- that renders the placeholder poster (real
+    typography and theme colours over an empty map frame).
+    data.graph_proj, when supplied, skips the expensive ox.project_graph call,
+    which is what lets the server re-render on a theme switch in under a second.
+    """
+    theme = options.theme
+    width, height = options.size.width_in, options.size.height_in
+    scale_factor = poster_scale_factor(width, height)
+    crop_dist = compensated_distance(options.dist, width, height)
+
+    fig, ax = plt.subplots(figsize=(width, height), facecolor=theme["bg"])
+    ax.set_facecolor(theme["bg"])
+    # fit_title_size measures the title against the figure width, which is only
+    # equivalent to the axes width while the axes fills the figure.
+    ax.set_position((0.0, 0.0, 1.0, 1.0))
+
+    if data.graph is None:
+        emit(progress, "render_start", edge_count=0)
+        _empty_map_frame(ax, width, height, crop_dist)
+    else:
+        # Project to a metric CRS so distances and aspect are linear (metres).
+        g_proj = data.graph_proj if data.graph_proj is not None else ox.project_graph(data.graph)
+        emit(progress, "render_start", edge_count=g_proj.number_of_edges())
+
+        # Layer 1: water and park polygons
+        _plot_polygons(data.water, ax, g_proj, theme["water"], zorder=0.5)
+        _plot_polygons(data.parks, ax, g_proj, theme["parks"], zorder=0.8)
+
+        # Layer 2: roads with hierarchy coloring
+        edge_colors = get_edge_colors_by_type(g_proj, theme)
+        edge_widths = get_edge_widths_by_type(g_proj, scale=scale_factor)
+
+        crop_xlim, crop_ylim = get_crop_limits(g_proj, data.point, fig, crop_dist)
+        ox.plot_graph(
+            g_proj, ax=ax, bgcolor=theme["bg"], node_size=0,
+            edge_color=edge_colors, edge_linewidth=edge_widths,
+            show=False, close=False,
+        )
+        ax.set_aspect("equal", adjustable="box")
+        ax.set_xlim(crop_xlim)
+        ax.set_ylim(crop_ylim)
+
+    lay = compute_text_layout(width, height, options.text_position)
+    fonts = options.fonts
+
+    # Layer 3: gradients (see gradient_locations for which edges and why)
+    for edge in gradient_locations(lay):
+        create_gradient_fade(ax, theme["gradient_color"], location=edge,
+                             extent_frac=lay.gradient_frac, zorder=10)
+
+    if lay is not None:
+        font_path_bold = fonts["bold"] if fonts else None
+        font_path_light = fonts["light"] if fonts else None
+        font_path_regular = fonts["regular"] if fonts else None
+
+        # Latin scripts get uppercase letter-spacing ("P  A  R  I  S"); other
+        # scripts (CJK, Thai, Arabic, ...) are left exactly as supplied.
+        if is_latin_script(options.display_city):
+            title_text = "  ".join(list(options.display_city.upper()))
+        else:
+            title_text = options.display_city
+
+        title_size = fit_title_size(fig, ax, title_text, font_path_bold,
+                                    BASE_MAIN * scale_factor)
+
+        ax.text(
+            0.5, lay.title_y, title_text, transform=ax.transAxes,
+            color=theme["text"], ha="center",
+            fontproperties=_font(font_path_bold, title_size, "bold"), zorder=11,
+        )
+        ax.plot(
+            [0.4, 0.6], [lay.divider_y, lay.divider_y], transform=ax.transAxes,
+            color=theme["text"], linewidth=1 * scale_factor, zorder=11,
+        )
+        ax.text(
+            0.5, lay.country_y, options.display_country.upper(), transform=ax.transAxes,
+            color=theme["text"], ha="center",
+            fontproperties=_font(font_path_light, BASE_SUB * scale_factor), zorder=11,
+        )
+        ax.text(
+            0.5, lay.coords_y, format_coords(*data.point), transform=ax.transAxes,
+            color=theme["text"], alpha=0.7, ha="center",
+            fontproperties=_font(font_path_regular, BASE_COORDS * scale_factor), zorder=11,
+        )
+
+    # Attribution is always drawn: OpenStreetMap data is ODbL, credit is required.
+    ax.text(
+        0.98, 0.02, ATTRIBUTION_TEXT, transform=ax.transAxes,
+        color=theme["text"], alpha=0.5, ha="right", va="bottom",
+        fontproperties=_font(fonts["light"] if fonts else None, BASE_ATTR * scale_factor),
+        zorder=11,
+    )
+
+    if options.logo is not None:
+        # above-title anchors to the bottom text block; with top or no text,
+        # fall back to the bottom-area default (title_y=None -> 0.07 base).
+        anchor_y = lay.title_y if (lay is not None and not lay.at_top) else None
+        place_logo(fig, options.logo, width, height, title_y=anchor_y)
+
+    return fig
+
+
+def save_figure(
+    fig: Figure,
+    target: Union[str, "IO[bytes]"],
+    size: SizeSpec,
+    fmt: str,
+    *,
+    facecolor: str,
+    preview: bool = False,
+    progress: ProgressFn | None = None,
+) -> None:
+    """
+    Write a figure to a path or a binary buffer.
+
+    `target` is anything matplotlib's savefig accepts: a path for the export
+    path, an io.BytesIO for the preview path. The figure is left open -- the
+    caller closes it.
+    """
+    emit(progress, "save_start", fmt=fmt, preview=preview)
+    # Deliberately untyped values: dpi is an int and pad_inches a float, so a
+    # dict[str, str] inferred from facecolor alone would not accept them.
+    save_kwargs: dict = {"facecolor": facecolor}
+    if not size.exact_pixels:
+        save_kwargs.update(bbox_inches="tight", pad_inches=0.05)
+    if fmt == "png":
+        save_kwargs["dpi"] = PREVIEW_DPI if preview else size.dpi
+    fig.savefig(target, format=fmt, **save_kwargs)
+
+
 def create_poster(
     city,
     country,
@@ -266,6 +457,9 @@ def create_poster(
 ) -> None:
     """
     Generate a complete map poster with roads, water, parks, and typography.
+
+    Thin wrapper over fetch_all -> render_poster_figure -> save_figure, kept for
+    the CLI: same arguments, same console output, same files on disk.
 
     Args:
         city: City name used for geocoding context and console output
@@ -302,128 +496,19 @@ def create_poster(
     print("✓ All data retrieved successfully!")
 
     print("Rendering map...")
-    fig, ax = plt.subplots(figsize=(width, height), facecolor=theme["bg"])
-    ax.set_facecolor(theme["bg"])
-    # fit_title_size measures the title against the figure width, which is only
-    # equivalent to the axes width while the axes fills the figure.
-    ax.set_position((0.0, 0.0, 1.0, 1.0))
-
-    # Project graph to a metric CRS so distances and aspect are linear (meters)
-    g_proj = ox.project_graph(g)
-
-    # Layer 1: water and park polygons
-    _plot_polygons(water, ax, g_proj, theme["water"], zorder=0.5)
-    _plot_polygons(parks, ax, g_proj, theme["parks"], zorder=0.8)
-
-    # Layer 2: roads with hierarchy coloring. scale_factor is computed here, not
-    # after the draw, because edge widths need it too (see REFERENCE_SIDE_IN).
     print("Applying road hierarchy colors...")
-    scale_factor = poster_scale_factor(width, height)
-    edge_colors = get_edge_colors_by_type(g_proj, theme)
-    edge_widths = get_edge_widths_by_type(g_proj, scale=scale_factor)
-
-    crop_xlim, crop_ylim = get_crop_limits(g_proj, point, fig, compensated_dist)
-    ox.plot_graph(
-        g_proj, ax=ax, bgcolor=theme["bg"], node_size=0,
-        edge_color=edge_colors, edge_linewidth=edge_widths,
-        show=False, close=False,
+    fig = render_poster_figure(
+        FetchedData(graph=g, water=water, parks=parks, point=tuple(point)),
+        RenderOptions(
+            theme=theme, size=size, dist=dist,
+            display_city=display_city, display_country=display_country,
+            text_position=text_position, logo=logo, fonts=fonts,
+        ),
     )
-    ax.set_aspect("equal", adjustable="box")
-    ax.set_xlim(crop_xlim)
-    ax.set_ylim(crop_ylim)
-
-    lay = compute_text_layout(width, height, text_position)
-
-    # Layer 3: gradients (see gradient_locations for which edges and why)
-    for edge in gradient_locations(lay):
-        create_gradient_fade(ax, theme["gradient_color"], location=edge,
-                             extent_frac=lay.gradient_frac, zorder=10)
-
-    if lay is not None:
-        font_path_bold = fonts["bold"] if fonts else None
-        font_path_light = fonts["light"] if fonts else None
-        font_path_regular = fonts["regular"] if fonts else None
-
-        # Latin scripts get uppercase letter-spacing ("P  A  R  I  S"); other
-        # scripts (CJK, Thai, Arabic, ...) are left exactly as supplied.
-        if is_latin_script(display_city):
-            title_text = "  ".join(list(display_city.upper()))
-        else:
-            title_text = display_city
-
-        title_size = fit_title_size(fig, ax, title_text, font_path_bold,
-                                    BASE_MAIN * scale_factor)
-
-        ax.text(
-            0.5,
-            lay.title_y,
-            title_text,
-            transform=ax.transAxes,
-            color=theme["text"],
-            ha="center",
-            fontproperties=_font(font_path_bold, title_size, "bold"),
-            zorder=11,
-        )
-
-        ax.plot(
-            [0.4, 0.6],
-            [lay.divider_y, lay.divider_y],
-            transform=ax.transAxes,
-            color=theme["text"],
-            linewidth=1 * scale_factor,
-            zorder=11,
-        )
-
-        ax.text(
-            0.5,
-            lay.country_y,
-            display_country.upper(),
-            transform=ax.transAxes,
-            color=theme["text"],
-            ha="center",
-            fontproperties=_font(font_path_light, BASE_SUB * scale_factor),
-            zorder=11,
-        )
-
-        ax.text(
-            0.5,
-            lay.coords_y,
-            format_coords(*point),
-            transform=ax.transAxes,
-            color=theme["text"],
-            alpha=0.7,
-            ha="center",
-            fontproperties=_font(font_path_regular, BASE_COORDS * scale_factor),
-            zorder=11,
-        )
-
-    # Attribution is always drawn: OpenStreetMap data is ODbL, credit is required.
-    ax.text(
-        0.98,
-        0.02,
-        ATTRIBUTION_TEXT,
-        transform=ax.transAxes,
-        color=theme["text"],
-        alpha=0.5,
-        ha="right",
-        va="bottom",
-        fontproperties=_font(fonts["light"] if fonts else None, BASE_ATTR * scale_factor),
-        zorder=11,
-    )
-
-    if logo is not None:
-        # above-title anchors to the bottom text block; with top or no text,
-        # fall back to the bottom-area default (title_y=None -> 0.07 base).
-        anchor_y = lay.title_y if (lay is not None and not lay.at_top) else None
-        place_logo(fig, logo, width, height, title_y=anchor_y)
-
-    print(f"Saving to {output_file}...")
-    fmt = output_format.lower()
-    save_kwargs = {"facecolor": theme["bg"]}
-    if not size.exact_pixels:
-        save_kwargs.update(bbox_inches="tight", pad_inches=0.05)
-    if fmt == "png":
-        save_kwargs["dpi"] = PREVIEW_DPI if preview else size.dpi
-    plt.savefig(output_file, format=fmt, **save_kwargs)
-    plt.close(fig)
+    try:
+        print(f"Saving to {output_file}...")
+        save_figure(fig, output_file, size, output_format.lower(),
+                    facecolor=theme["bg"], preview=preview)
+    finally:
+        plt.close(fig)
     print(f"✓ Done! Poster saved as {output_file}")
