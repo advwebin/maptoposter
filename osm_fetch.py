@@ -224,7 +224,7 @@ def fetch_features(point, dist: int, tags, name) -> GeoDataFrame | None:
 
 
 def fetch_all(
-    point, dist, network_type="all"
+    point, dist: int, network_type="all"
 ) -> tuple[MultiDiGraph | None, GeoDataFrame | None, GeoDataFrame | None]:
     """
     Fetch streets, water, and parks concurrently. Returns (graph, water, parks).

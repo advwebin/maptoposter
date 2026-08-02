@@ -43,7 +43,7 @@ def poster_scale_factor(width_in, height_in):
     return min(width_in, height_in) / REFERENCE_SIDE_IN
 
 
-def compensated_distance(dist, width_in, height_in):
+def compensated_distance(dist, width_in, height_in) -> int:
     """
     Fetch/crop radius in whole metres for a poster of this aspect ratio.
 

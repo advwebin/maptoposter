@@ -52,6 +52,9 @@ def test_graph_cache_key_includes_network_type(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
     sentinel = "GRAPH"
     cache_set("graph_1.0_2.0_5000_drive", sentinel)
+    # Without this the test degrades to a live Overpass query if the key drifts.
+    monkeypatch.setattr(osm_fetch.ox, "graph_from_point",
+                        lambda *a, **kw: pytest.fail("cache miss — key shape drifted"))
     result = osm_fetch.fetch_graph((1.0, 2.0), 5000, network_type="drive")
     assert result == sentinel
 
@@ -113,10 +116,22 @@ def test_tag_fingerprint_treats_a_scalar_like_a_single_item_list():
             == osm_fetch._tag_fingerprint({"waterway": ["riverbank"]}))
 
 
+def test_tag_fingerprint_literals_are_pinned():
+    # These two strings are every existing user's warm feature cache. Changing the
+    # hash, the [:8] slice or the canonicalisation would keep every relative test
+    # above green while silently invalidating all of it, so pin the literals: a
+    # diff here is a deliberate, cache-busting decision, not an accident.
+    assert osm_fetch._tag_fingerprint(osm_fetch.WATER_TAGS) == "2d5a6de7"
+    assert osm_fetch._tag_fingerprint(osm_fetch.PARK_TAGS) == "03f92a43"
+
+
 def test_feature_cache_key_uses_the_fingerprint(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
     tags = {"leisure": ["park", "garden"]}
     cache_set(f"parks_1.0_2.0_667_{osm_fetch._tag_fingerprint(tags)}", "HIT")
+    # Without this the test degrades to a live Overpass query if the key drifts.
+    monkeypatch.setattr(osm_fetch.ox, "features_from_point",
+                        lambda *a, **kw: pytest.fail("cache miss — key shape drifted"))
     assert osm_fetch.fetch_features((1.0, 2.0), 667, tags, "parks") == "HIT"
 
 
