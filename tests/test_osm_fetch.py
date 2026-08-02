@@ -88,8 +88,10 @@ def test_fetch_features_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
 
 def test_fetch_all_returns_triple(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(osm_fetch, "fetch_graph", lambda p, d, network_type="all": "G")
-    monkeypatch.setattr(osm_fetch, "fetch_features", lambda p, d, tags, name: name)
+    monkeypatch.setattr(osm_fetch, "fetch_graph",
+                        lambda p, d, network_type="all", progress=None: "G")
+    monkeypatch.setattr(osm_fetch, "fetch_features",
+                        lambda p, d, tags, name, progress=None: name)
     graph, water, parks = osm_fetch.fetch_all((1.0, 2.0), 5000)
     assert (graph, water, parks) == ("G", "water", "parks")
 
@@ -158,3 +160,83 @@ def test_park_tags_exclude_wetland():
     # Adding it floods estuary posters solid green.
     assert "wetland" not in osm_fetch.PARK_TAGS["natural"]
     assert all("wetland" not in values for values in osm_fetch.PARK_TAGS.values())
+
+
+def _recorder():
+    events = []
+    return events, lambda name, payload: events.append((name, payload))
+
+
+def test_get_coordinates_reports_a_cache_hit(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    cache_set("coords_paris_france", (48.85, 2.35))
+    events, progress = _recorder()
+    get_coordinates("Paris", "France", progress=progress)
+    assert events == [
+        ("geocode_start", {}),
+        ("geocode_done", {"cached": True, "lat": 48.85, "lon": 2.35}),
+    ]
+
+
+def test_get_coordinates_reports_a_fresh_lookup(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(osm_fetch.ox.geocoder, "geocode", lambda q: (1.25, 103.8))
+    events, progress = _recorder()
+    get_coordinates("Singapore", "Singapore", progress=progress)
+    assert events[-1] == ("geocode_done", {"cached": False, "lat": 1.25, "lon": 103.8})
+
+
+def test_fetch_graph_reports_the_streets_layer_from_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    cache_set("graph_1.0_2.0_667_all", "GRAPH")
+    events, progress = _recorder()
+    osm_fetch.fetch_graph((1.0, 2.0), 667, progress=progress)
+    assert events == [("fetch_layer_done",
+                       {"layer": "streets", "cached": True, "ok": True, "error": None})]
+
+
+def test_fetch_graph_classifies_a_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+
+    def boom(*a, **kw):
+        raise RuntimeError("HTTP Error 429: Too Many Requests")
+
+    monkeypatch.setattr(osm_fetch.ox, "graph_from_point", boom)
+    events, progress = _recorder()
+    assert osm_fetch.fetch_graph((1.0, 2.0), 667, progress=progress) is None
+    assert events == [("fetch_layer_done",
+                       {"layer": "streets", "cached": False, "ok": False,
+                        "error": "throttled"})]
+
+
+def test_fetch_features_reports_its_own_layer_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(osm_fetch.ox, "features_from_point", lambda *a, **kw: "FRESH")
+    events, progress = _recorder()
+    osm_fetch.fetch_features((1.0, 2.0), 667, osm_fetch.PARK_TAGS, "parks", progress=progress)
+    assert events == [("fetch_layer_done",
+                       {"layer": "parks", "cached": False, "ok": True, "error": None})]
+
+
+def test_fetch_all_emits_fetch_start_then_one_event_per_layer(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(osm_fetch.ox, "graph_from_point", lambda *a, **kw: "G")
+    monkeypatch.setattr(osm_fetch.ox, "features_from_point", lambda *a, **kw: "F")
+    events, progress = _recorder()
+    osm_fetch.fetch_all((1.0, 2.0), 667, progress=progress)
+    assert events[0] == ("fetch_start", {})
+    layers = sorted(payload["layer"] for name, payload in events if name == "fetch_layer_done")
+    assert layers == ["parks", "streets", "water"]
+
+
+@pytest.mark.parametrize("exc,kind", [
+    (OSError("Failed to establish a new connection: [Errno 8] nodename nor servname"), "offline"),
+    (OSError("Temporary failure in name resolution"), "offline"),
+    (ConnectionError("connection reset"), "offline"),
+    (RuntimeError("HTTP Error 429: Too Many Requests"), "throttled"),
+    (RuntimeError("Overpass server is slot-limited; pausing 180 seconds"), "throttled"),
+    (RuntimeError("rate limit exceeded"), "throttled"),
+    (ValueError("Found no graph nodes within the requested polygon"), "generic"),
+])
+def test_classify_fetch_error(exc, kind):
+    assert osm_fetch.classify_fetch_error(exc) == kind

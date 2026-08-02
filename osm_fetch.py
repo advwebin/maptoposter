@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import pickle
+import socket
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import cast
@@ -12,6 +13,8 @@ import osmnx as ox
 from geopandas import GeoDataFrame
 from networkx import MultiDiGraph
 from tqdm import tqdm
+
+from progress import ProgressFn, emit
 
 CACHE_DIR_PATH = os.environ.get("CACHE_DIR", "cache")
 CACHE_DIR = Path(CACHE_DIR_PATH)
@@ -137,12 +140,44 @@ def cache_get_or_miss(key: str):
         return None
 
 
-def get_coordinates(city, country):
+# Substrings that identify the two causes worth wording differently in the UI.
+# Everything else is generic -- guessing wrong is worse than saying "something".
+_OFFLINE_MARKERS = (
+    "failed to establish a new connection", "temporary failure in name resolution",
+    "nodename nor servname", "name or service not known", "network is unreachable",
+    "getaddrinfo failed", "connection reset", "connection refused",
+)
+_THROTTLED_MARKERS = (
+    "429", "too many requests", "rate limit", "slot", "pausing", "server load",
+)
+
+
+def classify_fetch_error(exc: BaseException) -> str:
+    """
+    Classify a fetch failure as 'offline', 'throttled' or 'generic'.
+
+    Telling people the public Overpass endpoint is throttling them -- it grants
+    two slots per IP and accumulates rate-limit debt (see MAX_FETCH_WORKERS) --
+    is what stops them hammering retry and making it worse.
+    """
+    text = f"{type(exc).__name__}: {exc}".lower()
+    if isinstance(exc, (ConnectionError, socket.gaierror)):
+        return "offline"
+    if any(marker in text for marker in _OFFLINE_MARKERS):
+        return "offline"
+    if any(marker in text for marker in _THROTTLED_MARKERS):
+        return "throttled"
+    return "generic"
+
+
+def get_coordinates(city, country, progress: ProgressFn | None = None):
     """City/country -> (lat, lon) via OSMnx's cached, rate-limited Nominatim geocoder."""
+    emit(progress, "geocode_start")
     key = f"coords_{city.lower()}_{country.lower()}"
     cached = cache_get_or_miss(key)
     if cached:
         print(f"✓ Using cached coordinates for {city}, {country}")
+        emit(progress, "geocode_done", cached=True, lat=cached[0], lon=cached[1])
         return cached
 
     print("Looking up coordinates...")
@@ -156,16 +191,19 @@ def get_coordinates(city, country):
         cache_set(key, (lat, lon))
     except CacheError as e:
         print(e)
+    emit(progress, "geocode_done", cached=False, lat=lat, lon=lon)
     return (lat, lon)
 
 
-def fetch_graph(point, dist: int, network_type="all") -> MultiDiGraph | None:
+def fetch_graph(point, dist: int, network_type="all",
+                progress: ProgressFn | None = None) -> MultiDiGraph | None:
     """Fetch the street network, using the pickle cache when possible."""
     lat, lon = point
     key = f"graph_{lat}_{lon}_{dist}_{network_type}"
     cached = cache_get_or_miss(key)
     if cached is not None:
         print("✓ Using cached street network")
+        emit(progress, "fetch_layer_done", layer="streets", cached=True, ok=True, error=None)
         return cast(MultiDiGraph, cached)
 
     try:
@@ -177,9 +215,12 @@ def fetch_graph(point, dist: int, network_type="all") -> MultiDiGraph | None:
             cache_set(key, g)
         except CacheError as e:
             print(e)
+        emit(progress, "fetch_layer_done", layer="streets", cached=False, ok=True, error=None)
         return g
     except Exception as e:
         print(f"OSMnx error while fetching graph: {e}")
+        emit(progress, "fetch_layer_done", layer="streets", cached=False, ok=False,
+             error=classify_fetch_error(e))
         return None
 
 
@@ -202,13 +243,15 @@ def _tag_fingerprint(tags: dict) -> str:
     return hashlib.sha1(blob).hexdigest()[:8]
 
 
-def fetch_features(point, dist: int, tags, name) -> GeoDataFrame | None:
+def fetch_features(point, dist: int, tags, name,
+                   progress: ProgressFn | None = None) -> GeoDataFrame | None:
     """Fetch polygon features (water, parks), using the pickle cache when possible."""
     lat, lon = point
     key = f"{name}_{lat}_{lon}_{dist}_{_tag_fingerprint(tags)}"
     cached = cache_get_or_miss(key)
     if cached is not None:
         print(f"✓ Using cached {name}")
+        emit(progress, "fetch_layer_done", layer=name, cached=True, ok=True, error=None)
         return cast(GeoDataFrame, cached)
 
     try:
@@ -217,14 +260,17 @@ def fetch_features(point, dist: int, tags, name) -> GeoDataFrame | None:
             cache_set(key, data)
         except CacheError as e:
             print(e)
+        emit(progress, "fetch_layer_done", layer=name, cached=False, ok=True, error=None)
         return data
     except Exception as e:
         print(f"OSMnx error while fetching {name}: {e}")
+        emit(progress, "fetch_layer_done", layer=name, cached=False, ok=False,
+             error=classify_fetch_error(e))
         return None
 
 
 def fetch_all(
-    point, dist: int, network_type="all"
+    point, dist: int, network_type="all", progress: ProgressFn | None = None
 ) -> tuple[MultiDiGraph | None, GeoDataFrame | None, GeoDataFrame | None]:
     """
     Fetch streets, water, and parks concurrently. Returns (graph, water, parks).
@@ -232,7 +278,11 @@ def fetch_all(
     Runs at most MAX_FETCH_WORKERS requests in flight (see the note on that constant).
     The graph is submitted first because it is the slowest and largest query, so it
     starts immediately while the third task waits for a free worker.
+
+    `progress` fires from the worker threads, so it must be thread-safe. Layers
+    complete out of order -- that is the truth the UI's stage list reflects.
     """
+    emit(progress, "fetch_start")
     with tqdm(
         total=3,
         desc="Fetching map data",
@@ -241,9 +291,12 @@ def fetch_all(
     ) as pbar:
         with ThreadPoolExecutor(max_workers=MAX_FETCH_WORKERS) as pool:
             futures = {
-                pool.submit(fetch_graph, point, dist, network_type=network_type): "streets",
-                pool.submit(fetch_features, point, dist, WATER_TAGS, "water"): "water",
-                pool.submit(fetch_features, point, dist, PARK_TAGS, "parks"): "parks",
+                pool.submit(fetch_graph, point, dist, network_type=network_type,
+                            progress=progress): "streets",
+                pool.submit(fetch_features, point, dist, WATER_TAGS, "water",
+                            progress=progress): "water",
+                pool.submit(fetch_features, point, dist, PARK_TAGS, "parks",
+                            progress=progress): "parks",
             }
             results = {}
             for future in as_completed(futures):
