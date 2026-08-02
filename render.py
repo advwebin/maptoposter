@@ -43,6 +43,22 @@ def poster_scale_factor(width_in, height_in):
     return min(width_in, height_in) / REFERENCE_SIDE_IN
 
 
+def compensated_distance(dist, width_in, height_in):
+    """
+    Fetch/crop radius in whole metres for a poster of this aspect ratio.
+
+    get_crop_limits cuts the fetched box inward to the figure aspect, so the
+    fetch is widened by the aspect ratio first. The result lands verbatim in the
+    OSM cache key (osm_fetch.fetch_graph / fetch_features), which is why it is
+    rounded: --pixels 3000x4000 computes 666.6666666666667 where the cached
+    12x16 entry holds 666.6666666666666, and the identical poster refetches.
+
+    The /4 is long-standing semantics -- `-d 2000` renders a ~666 m radius --
+    and is deliberately preserved.
+    """
+    return round(dist * (max(height_in, width_in) / min(height_in, width_in)) / 4)
+
+
 def create_gradient_fade(ax, color, location="bottom", extent_frac=0.25, zorder=10):
     """
     Fade the map into a flat color at the top or bottom edge of the axes.
@@ -278,7 +294,7 @@ def create_poster(
     print(f"\nGenerating map for {city}, {country}...")
     width, height = size.width_in, size.height_in
     # Compensate for the viewport crop applied by get_crop_limits
-    compensated_dist = dist * (max(height, width) / min(height, width)) / 4
+    compensated_dist = compensated_distance(dist, width, height)
 
     g, water, parks = fetch_all(point, compensated_dist, network_type=network_type)
     if g is None:

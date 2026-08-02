@@ -10,6 +10,7 @@ import render  # noqa: E402
 from layout import compute_text_layout  # noqa: E402
 from presets import SizeSpec  # noqa: E402
 from render import (  # noqa: E402
+    compensated_distance,
     create_gradient_fade,
     create_poster,
     get_edge_colors_by_type,
@@ -156,3 +157,50 @@ def test_create_poster_scales_edge_widths_to_poster_size(monkeypatch, tmp_path):
 def test_create_poster_leaves_the_default_size_at_legacy_widths(monkeypatch, tmp_path):
     kwargs = _plot_graph_kwargs(monkeypatch, tmp_path, SizeSpec(12.0, 16.0, 300, exact_pixels=False))
     assert kwargs["edge_linewidth"] == [1.2, 1.0, 0.8, 0.6, 0.4]
+
+
+@pytest.mark.parametrize("dist,width_in,height_in,expected", [
+    (2000, 12.0, 16.0, 667),                      # CLI default aspect
+    (2000, 10.0, 13.333333333333334, 667),        # --pixels 3000x4000, same 3:4 poster
+    (2000, 20.0, 26.666666666666668, 667),        # --pixels 6000x8000, same 3:4 poster
+    (2000, 16.0, 9.0, 889),                       # the 16:9 over-fetch aspect
+    (2000, 12.0, 12.0, 500),                      # square
+    (18000, 12.0, 16.0, 6000),                    # the CLI default distance
+])
+def test_compensated_distance_rounds_to_whole_metres(dist, width_in, height_in, expected):
+    result = compensated_distance(dist, width_in, height_in)
+    assert result == expected
+    assert isinstance(result, int)
+
+
+def test_compensated_distance_is_orientation_symmetric():
+    assert compensated_distance(2000, 12.0, 16.0) == compensated_distance(2000, 16.0, 12.0)
+
+
+def test_same_aspect_different_pixels_share_a_cache_key():
+    # These three are the same 3:4 poster. Before rounding they produced
+    # 666.6666666666666 vs 666.6666666666667 and refetched identical data.
+    keys = {
+        compensated_distance(2000, 3600 / 300, 4800 / 300),
+        compensated_distance(2000, 3000 / 300, 4000 / 300),
+        compensated_distance(2000, 12.0, 16.0),
+    }
+    assert keys == {667}
+
+
+def test_create_poster_fetches_at_a_whole_metre_radius(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_fetch_all(point, dist, network_type="all"):
+        seen["dist"] = dist
+        return None, None, None
+
+    monkeypatch.setattr(render, "fetch_all", fake_fetch_all)
+    with pytest.raises(RuntimeError, match="street network"):
+        create_poster(
+            "Venice", "Italy", (45.4371908, 12.3345898), 2000,
+            str(tmp_path / "out.png"), "png", THEME,
+            SizeSpec(3000 / 300, 4000 / 300, 300, exact_pixels=True),
+        )
+    assert seen["dist"] == 667
+    assert isinstance(seen["dist"], int)
