@@ -82,15 +82,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - **geopy**, **geographiclib** and **scipy** dependencies - geocoding now goes through OSMnx
 
-### Post-merge verification (still owed)
+### Post-merge verification (completed 2026-08-02)
 
 These could not be exercised while the public Overpass endpoint was unreachable from the build
-environment. Run them once from an unblocked network:
+environment; all three were verified once access recovered:
 
-- [ ] One fresh `--preset hd` render (preset sizing was verified only against cached fetches)
-- [ ] One `--network-type drive` run (the cache key path for non-`all` networks is untested live)
-- [ ] Render `brutalist` and `riso_print` on a city that actually has motorways — both themes hang
-      their accent on the top road tier, and the theme test city (Venice) has none
+- [x] One fresh `--preset hd` render — Lisbon `art_deco -d 8000 --preset hd`, live fetch,
+      output exactly 1920x1080
+- [x] One `--network-type drive` run — Lisbon `noir --network-type drive`, fresh graph cache key,
+      fetched and rendered. (Fun fact surfaced along the way: Venice fails `drive` with a clean
+      "no data" error — its center genuinely has no drivable streets.)
+- [x] `brutalist` and `riso_print` rendered on Lisbon (has motorways) — both accent tiers read
+      exactly as designed (safety-orange / red ink on the top tier)
 
 ---
 
