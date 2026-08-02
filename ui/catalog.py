@@ -1,0 +1,145 @@
+"""Everything the UI needs once, at boot: themes, presets, fonts, recents, cache size."""
+
+import json
+import os
+from pathlib import Path
+
+from layout import LOGO_POSITIONS
+from osm_fetch import CACHE_DIR
+from presets import DEFAULT_DPI, PRESETS
+from themes import THEMES_DIR, ThemeError, contrast_ratio, validate_theme
+
+POSTERS_DIR = "posters"
+
+# Moved to ui/settings.py in Task 8; kept here so bootstrap has a defaults block.
+DEFAULT_SETTINGS: dict = {}
+
+# §2.2 -- three bands that map to what the file is *for*, in spec order.
+PRESET_BANDS = {
+    "print": ["a4", "a3", "a2", "18x24", "24x36"],
+    "screen": ["mobile", "hd", "4k", "4k-portrait", "square"],
+    "social": ["instagram-post", "instagram-story"],
+}
+PRESET_LABELS = {
+    "a4": "A4", "a3": "A3", "a2": "A2", "18x24": "18×24", "24x36": "24×36",
+    "mobile": "Mobile", "hd": "HD", "4k": "4K", "4k-portrait": "4K portrait",
+    "square": "Square", "instagram-post": "IG post", "instagram-story": "IG story",
+}
+
+# §2.4 -- curated families that pair well and cover non-Latin scripts.
+CURATED_FONTS = [
+    "Roboto (bundled)", "Inter", "Playfair Display", "Libre Baskerville",
+    "Space Grotesk", "DM Sans", "Cormorant Garamond", "IBM Plex Sans",
+    "Noto Sans JP", "Noto Sans KR", "Noto Sans Arabic",
+]
+
+# §3.1 -- straight from the CLI's own print_examples(), each with its tuned distance.
+SUGGESTIONS = [
+    {"city": "Venice", "country": "Italy", "distance": 4000},
+    {"city": "Paris", "country": "France", "distance": 10000},
+    {"city": "Tokyo", "country": "Japan", "distance": 15000},
+    {"city": "New York", "country": "USA", "distance": 12000},
+    {"city": "Amsterdam", "country": "Netherlands", "distance": 6000},
+]
+
+
+def check_glyph_color(bg_hex: str) -> str:
+    """Black or white for the selected-swatch check glyph, whichever clears best (§7)."""
+    if contrast_ratio("#000000", bg_hex) >= contrast_ratio("#FFFFFF", bg_hex):
+        return "#000000"
+    return "#FFFFFF"
+
+
+def theme_catalog() -> tuple[list[dict], list[dict]]:
+    """
+    (usable themes, broken files). A theme that fails validate_theme is omitted
+    from the grid and reported as a footnote (§4.7) rather than crashing boot.
+    """
+    entries: list[dict] = []
+    broken: list[dict] = []
+    for filename in sorted(os.listdir(THEMES_DIR)):
+        if not filename.endswith(".json"):
+            continue
+        key = filename[:-5]
+        path = os.path.join(THEMES_DIR, filename)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                theme = json.load(handle)
+            validate_theme(theme, filename)
+        except (ThemeError, json.JSONDecodeError, OSError) as exc:
+            broken.append({"file": filename, "message": str(exc)})
+            continue
+        colors = {k: v for k, v in theme.items() if k not in ("name", "description")}
+        entries.append({
+            "key": key,
+            "name": theme.get("name", key),
+            "description": theme.get("description", ""),
+            "colors": colors,
+            "check_color": check_glyph_color(theme["bg"]),
+        })
+    return entries, broken
+
+
+def preset_catalog() -> list[dict]:
+    """Every preset with its band, label and true dimensions, in band order."""
+    entries = []
+    for band, keys in PRESET_BANDS.items():
+        for key in keys:
+            width_px, height_px = PRESETS[key]
+            entries.append({
+                "key": key,
+                "label": PRESET_LABELS[key],
+                "band": band,
+                "width_px": width_px,
+                "height_px": height_px,
+                "width_in": round(width_px / DEFAULT_DPI, 2),
+                "height_in": round(height_px / DEFAULT_DPI, 2),
+            })
+    return entries
+
+
+def recent_places(limit: int = 6) -> list[dict]:
+    """
+    Cities with a coords_*.pkl, newest first (§3.1).
+
+    The key is coords_{city.lower()}_{country.lower()} and cities may contain
+    spaces, so the split is on the *last* underscore.
+    """
+    directory = Path(CACHE_DIR)
+    if not directory.exists():
+        return []
+    files = sorted(directory.glob("coords_*.pkl"),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    places = []
+    for path in files[:limit]:
+        stem = path.stem[len("coords_"):]
+        if "_" not in stem:
+            continue
+        city, country = stem.rsplit("_", 1)
+        places.append({"city": city.title(), "country": country.title()})
+    return places
+
+
+def cache_size_bytes() -> int:
+    """Total bytes under CACHE_DIR, pickles and OSMnx response cache alike."""
+    directory = Path(CACHE_DIR)
+    if not directory.exists():
+        return 0
+    return sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
+
+
+def bootstrap_payload() -> dict:
+    """One request, everything the UI needs before the user touches anything."""
+    entries, broken = theme_catalog()
+    return {
+        "themes": entries,
+        "theme_errors": broken,
+        "presets": preset_catalog(),
+        "fonts": list(CURATED_FONTS),
+        "logo_positions": list(LOGO_POSITIONS),
+        "suggestions": list(SUGGESTIONS),
+        "recents": recent_places(),
+        "cache_bytes": cache_size_bytes(),
+        "posters_dir": str(Path(POSTERS_DIR).resolve()),
+        "defaults": dict(DEFAULT_SETTINGS),
+    }
