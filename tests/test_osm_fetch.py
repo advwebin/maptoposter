@@ -76,7 +76,8 @@ def test_fetch_graph_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
 
 def test_fetch_features_refetches_when_cache_is_corrupt(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
-    (tmp_path / "water_1.0_2.0_5000_natural_waterway.pkl").write_bytes(b"not a pickle")
+    key = f"water_1.0_2.0_5000_{osm_fetch._tag_fingerprint(osm_fetch.WATER_TAGS)}"
+    (tmp_path / f"{key}.pkl").write_bytes(b"not a pickle")
     monkeypatch.setattr(osm_fetch.ox, "features_from_point", lambda *a, **kw: "FRESH")
     result = osm_fetch.fetch_features((1.0, 2.0), 5000, osm_fetch.WATER_TAGS, "water")
     assert result == "FRESH"
@@ -88,3 +89,57 @@ def test_fetch_all_returns_triple(tmp_path, monkeypatch):
     monkeypatch.setattr(osm_fetch, "fetch_features", lambda p, d, tags, name: name)
     graph, water, parks = osm_fetch.fetch_all((1.0, 2.0), 5000)
     assert (graph, water, parks) == ("G", "water", "parks")
+
+
+def test_tag_fingerprint_changes_when_only_values_change():
+    # The bug this fixes: commit 6bf8bf3 widened WATER_TAGS["natural"] from
+    # "water" to ["water", "bay", "strait"] and every warm cache kept serving
+    # water-without-bays forever, because the key was just "natural_waterway".
+    narrow = osm_fetch._tag_fingerprint({"natural": ["water"]})
+    wide = osm_fetch._tag_fingerprint({"natural": ["water", "bay", "strait"]})
+    assert narrow != wide
+
+
+def test_tag_fingerprint_is_order_independent_and_short():
+    a = osm_fetch._tag_fingerprint({"leisure": ["park", "garden"], "landuse": ["grass"]})
+    b = osm_fetch._tag_fingerprint({"landuse": ["grass"], "leisure": ["garden", "park"]})
+    assert a == b
+    assert len(a) == 8
+    assert all(char in "0123456789abcdef" for char in a)
+
+
+def test_tag_fingerprint_treats_a_scalar_like_a_single_item_list():
+    assert (osm_fetch._tag_fingerprint({"waterway": "riverbank"})
+            == osm_fetch._tag_fingerprint({"waterway": ["riverbank"]}))
+
+
+def test_feature_cache_key_uses_the_fingerprint(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    tags = {"leisure": ["park", "garden"]}
+    cache_set(f"parks_1.0_2.0_667_{osm_fetch._tag_fingerprint(tags)}", "HIT")
+    assert osm_fetch.fetch_features((1.0, 2.0), 667, tags, "parks") == "HIT"
+
+
+def test_old_key_shaped_entries_no_longer_hit(tmp_path, monkeypatch):
+    monkeypatch.setattr(osm_fetch, "CACHE_DIR", tmp_path)
+    cache_set("parks_1.0_2.0_667_leisure_landuse", "STALE")
+    monkeypatch.setattr(osm_fetch.ox, "features_from_point", lambda *a, **kw: "FRESH")
+    result = osm_fetch.fetch_features((1.0, 2.0), 667, osm_fetch.PARK_TAGS, "parks")
+    assert result == "FRESH"
+
+
+def test_park_tags_cover_the_audited_greenery_classes():
+    assert osm_fetch.PARK_TAGS == {
+        "leisure": ["park", "garden", "nature_reserve", "recreation_ground"],
+        "landuse": ["grass", "forest", "meadow", "village_green", "cemetery",
+                    "allotments", "orchard", "vineyard"],
+        "natural": ["wood", "scrub", "heath", "grassland"],
+    }
+
+
+def test_park_tags_exclude_wetland():
+    # natural=wetland is 87% of Venice's "green" area and renders above water
+    # (zorder 0.8 vs 0.5), on unclipped relations -- Laguna Sud is 130 km2.
+    # Adding it floods estuary posters solid green.
+    assert "wetland" not in osm_fetch.PARK_TAGS["natural"]
+    assert all("wetland" not in values for values in osm_fetch.PARK_TAGS.values())

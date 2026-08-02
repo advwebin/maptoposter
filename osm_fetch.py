@@ -1,5 +1,7 @@
 """OSM data access: geocoding, caching, and concurrent fetching."""
 
+import hashlib
+import json
 import os
 import pickle
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -23,7 +25,21 @@ else:
     ox.settings.cache_folder = str(Path.home() / ".cache" / "maptoposter")
 
 WATER_TAGS = {"natural": ["water", "bay", "strait"], "waterway": "riverbank"}
-PARK_TAGS = {"leisure": "park", "landuse": "grass"}
+# Greenery. Measured on Venice (2 km): the previous {"leisure": "park",
+# "landuse": "grass"} pair captured 187 of 433 greenery polygons and 15 of the
+# 17 green polygons in the rendered frame were dropped -- leisure=garden alone
+# is 40% of in-frame green area, and landuse=forest + natural=wood (the dominant
+# green of most inland cities) were absent entirely.
+#
+# natural=wetland is deliberately excluded: it is 87% of Venice's "green" area,
+# it renders above water (zorder 0.8 vs 0.5), and OSMnx returns relations
+# unclipped -- Laguna Sud alone is 130 km2 and would flood the poster green.
+PARK_TAGS = {
+    "leisure": ["park", "garden", "nature_reserve", "recreation_ground"],
+    "landuse": ["grass", "forest", "meadow", "village_green", "cemetery",
+                "allotments", "orchard", "vineyard"],
+    "natural": ["wood", "scrub", "heath", "grassland"],
+}
 
 # Do NOT raise this. The public Overpass API grants exactly 2 concurrent slots per IP
 # (its /api/status reports "Rate limit: 2"). Exceeding that does not queue politely: OSMnx's
@@ -143,7 +159,7 @@ def get_coordinates(city, country):
     return (lat, lon)
 
 
-def fetch_graph(point, dist, network_type="all") -> MultiDiGraph | None:
+def fetch_graph(point, dist: int, network_type="all") -> MultiDiGraph | None:
     """Fetch the street network, using the pickle cache when possible."""
     lat, lon = point
     key = f"graph_{lat}_{lon}_{dist}_{network_type}"
@@ -167,11 +183,29 @@ def fetch_graph(point, dist, network_type="all") -> MultiDiGraph | None:
         return None
 
 
-def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
+def _tag_fingerprint(tags: dict) -> str:
+    """
+    Short stable hash of a tag dict, for cache keys.
+
+    The old key was "_".join(tags.keys()), which made tag *values* invisible:
+    widening WATER_TAGS["natural"] from "water" to ["water", "bay", "strait"]
+    (commit 6bf8bf3) left every warm cache serving pre-bay data forever, with no
+    warning. Hashing keys *and* values means a value change is a new key and
+    refetches exactly once. Old entries become unreachable; stale .pkl files in
+    CACHE_DIR are safe to delete.
+    """
+    canonical = {
+        key: sorted(value) if isinstance(value, (list, tuple)) else [value]
+        for key, value in sorted(tags.items())
+    }
+    blob = json.dumps(canonical, sort_keys=True).encode("utf-8")
+    return hashlib.sha1(blob).hexdigest()[:8]
+
+
+def fetch_features(point, dist: int, tags, name) -> GeoDataFrame | None:
     """Fetch polygon features (water, parks), using the pickle cache when possible."""
     lat, lon = point
-    tag_str = "_".join(tags.keys())
-    key = f"{name}_{lat}_{lon}_{dist}_{tag_str}"
+    key = f"{name}_{lat}_{lon}_{dist}_{_tag_fingerprint(tags)}"
     cached = cache_get_or_miss(key)
     if cached is not None:
         print(f"✓ Using cached {name}")
