@@ -1,6 +1,7 @@
 """Theme discovery, loading, and validation."""
 
 import json
+import math
 import os
 import re
 
@@ -22,7 +23,7 @@ _FALLBACK_TERRACOTTA = {
     "text": "#8B4513",
     "gradient_color": "#F5EDE4",
     "water": "#A8C4C4",
-    "parks": "#E8E0D0",
+    "parks": "#CBD2AE",
     "road_motorway": "#A0522D",
     "road_primary": "#B8653A",
     "road_secondary": "#C9846A",
@@ -92,3 +93,34 @@ def contrast_ratio(hex_a, hex_b):
     lum_a, lum_b = _relative_luminance(hex_a), _relative_luminance(hex_b)
     lighter, darker = max(lum_a, lum_b), min(lum_a, lum_b)
     return (lighter + 0.05) / (darker + 0.05)
+
+
+def _srgb_to_lab(hex_color):
+    """CIE L*a*b* (D65, 2 deg observer) for a #RRGGBB colour."""
+    channels = [int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    red, green, blue = [
+        c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+        for c in channels
+    ]
+    x = (red * 0.4124564 + green * 0.3575761 + blue * 0.1804375) / 0.95047
+    y = red * 0.2126729 + green * 0.7151522 + blue * 0.0721750
+    z = (red * 0.0193339 + green * 0.1191920 + blue * 0.9503041) / 1.08883
+
+    def f(t):
+        return t ** (1 / 3) if t > 0.008856 else 7.787 * t + 16 / 116
+
+    fx, fy, fz = f(x), f(y), f(z)
+    return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+
+
+def delta_e(hex_a, hex_b):
+    """
+    CIE76 perceptual distance between two #RRGGBB colours (0 to ~100).
+
+    contrast_ratio answers "can I read text on this?". delta_e answers "are these
+    two large flat fills the same colour?" -- the parks-versus-background
+    question. Under ~10 reads as one colour at poster viewing distance; the
+    project floor for parks is 15 (see tests/test_themes.py).
+    """
+    lab_a, lab_b = _srgb_to_lab(hex_a), _srgb_to_lab(hex_b)
+    return math.sqrt(sum((a - b) ** 2 for a, b in zip(lab_a, lab_b)))
