@@ -39,8 +39,15 @@ def create_app() -> FastAPI:
 
     @app.post("/api/settings")
     def settings(payload: dict = Body(default={})) -> dict:
-        """Every settings change round-trips here: the server owns needs_fetch (§9.2)."""
-        return get_session(app).apply_settings(payload)
+        """
+        Every settings change round-trips here: the server owns needs_fetch (§9.2).
+
+        Sync endpoints run in the threadpool, so the write and the response that
+        reads it back are held together under the session lock.
+        """
+        session = get_session(app)
+        with session.lock:
+            return session.apply_settings(payload)
 
     return app
 

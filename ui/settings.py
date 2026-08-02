@@ -1,12 +1,22 @@
 """One settings object, its validation, and the two questions the client must not
 answer for itself: what will be exported, and does this need a new download."""
 
+import math
 from dataclasses import dataclass, field, fields
 from typing import Any
 
-from layout import compute_text_layout
-from presets import DEFAULT_DPI, MAX_PIXELS_PER_SIDE, PRESETS, SizeSpec, resolve_size
+from layout import LOGO_POSITIONS, compute_text_layout
+from presets import (
+    DEFAULT_DPI,
+    DEFAULT_HEIGHT_IN,
+    DEFAULT_WIDTH_IN,
+    MAX_PIXELS_PER_SIDE,
+    PRESETS,
+    SizeSpec,
+    resolve_size,
+)
 from render import compensated_distance
+from themes import get_available_themes
 from ui import copy
 
 # §9.1 -- fetch once at the widest aspect any size can ask for (16:9) and let
@@ -20,10 +30,16 @@ MIN_DISTANCE_M = 1000
 MAX_DISTANCE_M = 30000
 MAX_INCHES_PER_SIDE = 20.0
 
-# Fallbacks when the preset and the pixel inputs are both cleared -- the CLI's
-# own --width/--height defaults, so the two front ends agree.
-DEFAULT_WIDTH_IN = 12.0
-DEFAULT_HEIGHT_IN = 16.0
+# Ceiling on what one OSM job may ask for: 30,000 m (the slider's maximum) at the
+# 16:9 over-fetch, i.e. 30000 * 16/9 / 4, rounded up. Aspects wider than 16:9 are
+# legal -- 12000x100 px is inside every other cap -- and would otherwise compute a
+# 900 km radius and hand it straight to Overpass. Those posters get a fetch that
+# is cropped rather than country-sized: the extreme edges of the frame run out of
+# roads before the download runs out of patience.
+FETCH_RADIUS_MAX_M = 13334
+
+DEFAULT_THEME = "terracotta"
+DEFAULT_LOGO_POSITION = "above-title"
 
 TEXT_POSITIONS = ("bottom", "top", "none")
 NETWORK_TYPES = ("all", "drive", "bike", "walk")
@@ -35,9 +51,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "latitude": None, "longitude": None, "network_type": "all",
     "preset": "a3", "pixels_w": None, "pixels_h": None,
     "width_in": None, "height_in": None, "dpi": DEFAULT_DPI, "orientation": None,
-    "theme": "terracotta", "text_position": "bottom", "font_family": None,
+    "theme": DEFAULT_THEME, "text_position": "bottom", "font_family": None,
     "display_city": None, "display_country": None,
-    "logo_position": "above-title", "logo_size": 0.12, "logo_opacity": 1.0,
+    "logo_position": DEFAULT_LOGO_POSITION, "logo_size": 0.12, "logo_opacity": 1.0,
     "format": "png",
 }
 
@@ -48,22 +64,34 @@ def _clamp(value, low, high):
 
 # The endpoint takes arbitrary JSON, so every coercion below degrades rather
 # than raises: a hand-edited or half-typed field must not 500 the panel.
+#
+# OverflowError is in every except tuple because it is an ArithmeticError, not a
+# ValueError: `{"distance": 1e400}` decodes to float('inf') and int(inf) raises
+# it. Non-finite floats are then rejected outright -- NaN compares False against
+# everything, so it slips through _clamp unchanged and lands in the response as
+# a value no JSON decoder is obliged to accept.
+def _finite(value):
+    return value if isinstance(value, float) and math.isfinite(value) else None
+
+
 def _opt_int(value):
     if value in (None, ""):
         return None
     try:
-        return int(value)
-    except (TypeError, ValueError):
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return parsed
 
 
 def _opt_float(value):
     if value in (None, ""):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return _finite(parsed)
 
 
 def _opt_str(value):
@@ -84,6 +112,17 @@ def _float_or(value, default):
 
 def _choice(value, allowed, default):
     return value if value in allowed else default
+
+
+def _theme_choice(value):
+    """
+    Normalise to a theme that exists on disk.
+
+    Nothing here loads the file, so a bogus name is a deferred failure rather
+    than an immediate one -- and `../../etc/passwd` would reach os.path.join in
+    themes.load_theme. Normalising at the door closes both.
+    """
+    return _choice(value, tuple(get_available_themes()), DEFAULT_THEME)
 
 
 @dataclass(frozen=True)
@@ -135,12 +174,15 @@ class Settings:
             height_in=_opt_float(merged["height_in"]),
             dpi=_int_or(merged["dpi"], DEFAULT_DPI),
             orientation=_choice(_opt_str(merged["orientation"]), ORIENTATIONS, None),
-            theme=str(merged["theme"]),
+            theme=_theme_choice(merged["theme"]),
             text_position=_choice(merged["text_position"], TEXT_POSITIONS, "bottom"),
             font_family=_opt_str(merged["font_family"]),
             display_city=_opt_str(merged["display_city"]),
             display_country=_opt_str(merged["display_country"]),
-            logo_position=str(merged["logo_position"]),
+            # layout.compute_logo_box raises on an unknown anchor, so an unchecked
+            # value here is a 500 deferred to the first render.
+            logo_position=_choice(merged["logo_position"], LOGO_POSITIONS,
+                                  DEFAULT_LOGO_POSITION),
             logo_size=_clamp(_float_or(merged["logo_size"], 0.12), 0.04, 0.40),
             logo_opacity=_clamp(_float_or(merged["logo_opacity"], 1.0), 0.0, 1.0),
             format=_choice(merged["format"], FORMATS, "png"),
@@ -211,9 +253,11 @@ def resolve_settings(s: Settings) -> Resolved:
     elif preset is None:
         width_in = width_in or DEFAULT_WIDTH_IN
         height_in = height_in or DEFAULT_HEIGHT_IN
-        if width_in > MAX_INCHES_PER_SIDE or height_in > MAX_INCHES_PER_SIDE:
-            # The CLI clamps silently; the UI says so (§4.7).
-            errors.append(_error("width_in", copy.OVER_INCH_CAP))
+        # The CLI clamps silently; the UI says so (§4.7) -- and says it against
+        # the side that is actually too long, so the right input goes red.
+        for side, length in (("width_in", width_in), ("height_in", height_in)):
+            if length > MAX_INCHES_PER_SIDE:
+                errors.append(_error(side, copy.OVER_INCH_CAP))
         width_in = _clamp(width_in, 0.1, MAX_INCHES_PER_SIDE)
         height_in = _clamp(height_in, 0.1, MAX_INCHES_PER_SIDE)
         biggest = round(max(width_in, height_in) * dpi)
@@ -265,12 +309,14 @@ def place_key(s: Settings) -> tuple:
 def fetch_radius(s: Settings, size: SizeSpec) -> int:
     """
     Metres to fetch: the 16:9 over-fetch, or the poster's own compensated radius
-    when a custom size is wider than 16:9 and needs more.
+    when a custom size is wider than 16:9 and needs more -- never more than
+    FETCH_RADIUS_MAX_M, whatever the aspect asks for.
     """
-    return max(
+    wanted = max(
         compensated_distance(s.distance, OVERFETCH_WIDTH_IN, OVERFETCH_HEIGHT_IN),
         compensated_distance(s.distance, size.width_in, size.height_in),
     )
+    return min(wanted, FETCH_RADIUS_MAX_M)
 
 
 def distance_caption(distance: int) -> str:

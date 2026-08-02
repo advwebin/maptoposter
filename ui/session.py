@@ -1,5 +1,6 @@
 """The single in-memory session. One process, one user, one poster in progress."""
 
+import threading
 from dataclasses import dataclass, field
 
 from render import FetchedData
@@ -28,11 +29,19 @@ class StudioSession:
     """
     Settings, fetched data, logo and progress plumbing for one browser tab.
 
-    Deliberately not thread-safe as a whole: mutation happens on the request
-    thread, and the load and render workers only ever read a snapshot.
+    `settings` and `resolved` are two halves of one value, so every write to the
+    pair and every read that spans it happens under `lock`. This is not
+    paranoia about a single user: FastAPI runs `def` endpoints in a threadpool,
+    so two POSTs from one debounced panel really do land on two threads, and an
+    interleaved write pairs one request's Settings with another's Resolved. The
+    load and render workers of Task 9 take the same lock.
+
+    It is an RLock so a caller may hold it across several session calls without
+    deadlocking on the ones that lock internally.
     """
 
     def __init__(self) -> None:
+        self.lock = threading.RLock()
         self.settings: Settings = Settings.from_payload({})
         self.resolved: Resolved = resolve_settings(self.settings)
         self.data: FetchedData | None = None
@@ -41,9 +50,14 @@ class StudioSession:
         self.logo = None
 
     def apply_settings(self, payload: dict) -> dict:
-        self.settings = Settings.from_payload(payload)
-        self.resolved = resolve_settings(self.settings)
-        return settings_response(self)
+        # resolve_settings is pure and the expensive half, so do it before the
+        # lock; only the swap and the read of the pair need to be atomic.
+        settings = Settings.from_payload(payload)
+        resolved = resolve_settings(settings)
+        with self.lock:
+            self.settings = settings
+            self.resolved = resolved
+            return settings_response(self)
 
     def needs_fetch(self) -> bool:
         """§9.2: staleness is server truth; the client never guesses."""
@@ -65,14 +79,20 @@ class StudioSession:
 
     def mark_loaded(self, label: str, edge_count: int = 0, partial=()) -> None:
         """Record a completed job. Tests use it directly to skip the network."""
-        self.loaded = LoadedMap(key=place_key(self.settings),
-                                radius=fetch_radius(self.settings, self.resolved.size),
-                                label=label, edge_count=edge_count,
-                                partial_layers=tuple(partial))
+        with self.lock:
+            self.loaded = LoadedMap(
+                key=place_key(self.settings),
+                radius=fetch_radius(self.settings, self.resolved.size),
+                label=label, edge_count=edge_count,
+                partial_layers=tuple(partial))
+
+
+_CREATE_LOCK = threading.Lock()
 
 
 def get_session(app) -> StudioSession:
-    """The app's one session, created on first use."""
-    if not hasattr(app.state, "session"):
-        app.state.session = StudioSession()
-    return app.state.session
+    """The app's one session, created on first use -- once, under any race."""
+    with _CREATE_LOCK:
+        if not hasattr(app.state, "session"):
+            app.state.session = StudioSession()
+        return app.state.session
