@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Parks are visible in every theme** - 18 of 26 themes painted parks within CIE76
   ΔE 12 of their background (default `terracotta` at 5.99). Only the `parks` colour
   changed in each, holding the theme's hue family; the suite now enforces ΔE ≥ 15
+- **Z-order bug** - Roads now render above parks and water features (fixes [#39](https://github.com/originalankur/maptoposter/issues/39), relates to [PR #42](https://github.com/originalankur/maptoposter/pull/42))
+  - Water layer: `zorder=1` → `zorder=0.5`
+  - Parks layer: `zorder=2` → `zorder=0.8`
+  - Roads remain at `zorder=2` (matplotlib default), ensuring proper layering
+- **Text scaling for landscape orientations** - Font size now scales based on `min(height, width)` instead of just width (fixes [#112](https://github.com/originalankur/maptoposter/issues/112))
+- **Corrupt cache entries** degrade to a cache miss and refetch instead of aborting the run
+- **Malformed theme JSON** reports a friendly error and exits, instead of a traceback
 
 ### Added
 - **maptoposter Studio** - a local web UI (`maptoposter-ui`) with a live preview, every
@@ -82,15 +89,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Coordinate override** - `--latitude` and `--longitude` arguments to override the geocoded center point (existing from upstream PR #106, clarifies [#100](https://github.com/originalankur/maptoposter/issues/100))
   - Still requires `--city` and `--country` for display name
   - Useful for precise location control
-
-### Fixed
-- **Z-order bug** - Roads now render above parks and water features (fixes [#39](https://github.com/originalankur/maptoposter/issues/39), relates to [PR #42](https://github.com/originalankur/maptoposter/pull/42))
-  - Water layer: `zorder=1` → `zorder=0.5`
-  - Parks layer: `zorder=2` → `zorder=0.8`
-  - Roads remain at `zorder=2` (matplotlib default), ensuring proper layering
-- **Text scaling for landscape orientations** - Font size now scales based on `min(height, width)` instead of just width (fixes [#112](https://github.com/originalankur/maptoposter/issues/112))
-- **Corrupt cache entries** degrade to a cache miss and refetch instead of aborting the run
-- **Malformed theme JSON** reports a friendly error and exits, instead of a traceback
 
 ### Changed
 - **Default poster output changes on purpose** - two of the fixes above are visible on
