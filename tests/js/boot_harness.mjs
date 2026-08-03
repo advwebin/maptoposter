@@ -924,6 +924,15 @@ try {
   check(textOf("theme-caption").startsWith("Terracotta"),
         `theme caption: ${textOf("theme-caption")}`);
 
+  // §7: the caption follows the pointer, so it must not also announce -- one
+  // sweep across the grid would queue 26 announcements of themes nobody chose.
+  // Each swatch already names itself "<name>. <description>", so focus reads
+  // the same sentence from the control it is actually on.
+  check(!id("theme-caption").hasAttribute("aria-live"),
+        "the theme caption announces on hover");
+  check(/^Noir\. \S/.test(swatches[1].getAttribute("aria-label")),
+        `swatch label: ${swatches[1].getAttribute("aria-label")}`);
+
   // §3.3: hover and focus move the caption and nothing else.
   const beforeHover = settingsCount();
   fire(swatches[1], "pointerenter");

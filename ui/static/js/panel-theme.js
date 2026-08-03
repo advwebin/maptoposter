@@ -27,7 +27,13 @@ export function mountTheme(root) {
   // §1.2's mock: the theme's name on its own line, its description under it.
   const captionName = el("strong");
   const captionBody = el("span");
-  const caption = el("p", { id: "theme-caption", class: "help", "aria-live": "polite" },
+  // Not a live region. The caption follows the pointer, so announcing it turned
+  // one sweep across the grid into 26 queued announcements of themes nobody
+  // chose. Nothing is lost by staying quiet: every swatch already carries
+  // "<name>. <description>" as its own accessible name, so focus reads the same
+  // sentence from the control itself, and choosing one is announced as the
+  // radio's own state change.
+  const caption = el("p", { id: "theme-caption", class: "help" },
                      [captionName, captionBody]);
   const brokenNote = el("p", { id: "theme-errors", class: "help", hidden: true });
 
