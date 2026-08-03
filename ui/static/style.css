@@ -1,0 +1,449 @@
+/* maptoposter Studio -- a quiet gallery.
+   The UI frames posters that are variously pure black, fluorescent orange and
+   80s airbrush violet, so it has no personality of its own: warm neutral, one
+   shadow, two chromatic colours total, mono for every number. */
+
+:root {
+  color-scheme: light dark;
+
+  /* §6.1 palette, light (default). Warm-tinted greys, so cool posters read as
+     deliberately cool rather than as the UI's own tint. */
+  --stage: #F4F3F1;
+  --surface: #FFFFFF;
+  --surface-sunken: #FAF9F7;
+  --line: #E4E2DE;
+  --line-strong: #CBC8C2;
+  --text: #1B1A18;
+  --text-muted: #6B6862;
+  --text-faint: #94908A;
+  --accent: #2B2A27;
+  --accent-ink: #FFFFFF;
+  --focus: #3C6DF0;
+  --danger: #A4361F;
+  --poster-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 12px 32px rgba(0, 0, 0, .10);
+  --poster-edge: rgba(27, 26, 24, .08);
+
+  /* §6.2 type */
+  --font-sans: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", Inter,
+               system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --size-group-label: 11px;
+  --size-field-label: 12px;
+  --size-body: 13px;
+  --size-help: 12px;
+  --size-card-title: 13px;
+  --size-headline: 20px;
+  --size-number: 12px;
+  --weight-group-label: 600;
+  --weight-field-label: 500;
+  --weight-card-title: 500;
+  --weight-headline: 450;
+  --tracking-group-label: .08em;
+  --leading-help: 1.45;
+
+  /* §6.3 spacing (base unit 4), shape, structure */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --panel-pad-x: 20px;
+  --panel-pad-top: 20px;
+  --group-gap: 24px;
+  --group-label-gap: 20px;
+  --control-height: 32px;
+  --button-height: 34px;
+  --button-primary-height: 38px;
+  --gutter-size-card: 8px;
+  --gutter-swatch: 6px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-swatch: 2px;
+  --panel-width: 380px;
+  --topbar-height: 52px;
+  --exportbar-height: 68px;
+  --stage-inset: 48px;
+  --swatch-size: 52px;
+  --size-card-width: 112px;
+  /* The caption under the poster is inside the stage inset, so the poster's own
+     ceiling has to leave room for it: one 12px line at 1.45 plus the 12px gap.
+     The stage never scrolls, so this is the difference between fitting and a
+     poster cropped by the export bar. */
+  --caption-block: 32px;
+
+  /* §6.4 motion. Nothing bounces, nothing overshoots, nothing scales from 0.9. */
+  --motion-control: 120ms ease-out;
+  --motion-disclosure: 180ms cubic-bezier(.2, 0, .2, 1);
+  --motion-crossfade: 160ms linear;
+  --motion-snap: 120ms ease-out;
+  --motion-banner: 160ms ease-out;
+  --motion-sweep: 1.2s;
+}
+
+/* Dark: follows the system unless the toggle has said otherwise. The toggle is
+   not a vanity feature -- a Noir poster is invisible on a white stage and a
+   Nordic Light poster is invisible on a black one, so it doubles as matting. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --stage: #141312;
+    --surface: #1C1B19;
+    --surface-sunken: #171614;
+    --line: #2C2A27;
+    --line-strong: #403D39;
+    --text: #F2F0EC;
+    --text-muted: #A19D96;
+    --text-faint: #706C66;
+    --accent: #F2F0EC;
+    --accent-ink: #1C1B19;
+    --focus: #6C97FF;
+    --danger: #E2836C;
+    --poster-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 16px 40px rgba(0, 0, 0, .45);
+    --poster-edge: rgba(242, 240, 236, .08);
+  }
+}
+
+:root[data-theme="dark"] {
+  --stage: #141312;
+  --surface: #1C1B19;
+  --surface-sunken: #171614;
+  --line: #2C2A27;
+  --line-strong: #403D39;
+  --text: #F2F0EC;
+  --text-muted: #A19D96;
+  --text-faint: #706C66;
+  --accent: #F2F0EC;
+  --accent-ink: #1C1B19;
+  --focus: #6C97FF;
+  --danger: #E2836C;
+  --poster-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 16px 40px rgba(0, 0, 0, .45);
+  --poster-edge: rgba(242, 240, 236, .08);
+}
+
+/* The toggle overrides the system, so the scrollbars, the caret and the native
+   form controls have to be told too -- otherwise forcing light on a dark system
+   leaves a dark select sitting on a white panel. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-control: 0ms;
+    --motion-disclosure: 0ms;
+    --motion-crossfade: 0ms;
+    --motion-snap: 0ms;
+    --motion-banner: 0ms;
+  }
+}
+
+* { box-sizing: border-box; }
+
+/* Half the shell's regions are `hidden` until something happens to them, and
+   every one of them is also given a display by an id rule, which outranks the
+   UA's [hidden] rule. Without this, unhiding is the only thing that works. */
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font: 400 var(--size-body)/1.4 var(--font-sans);
+  color: var(--text);
+  background: var(--surface);
+  height: 100vh;
+  overflow: hidden;
+}
+
+p { margin: 0; }
+
+/* §1.1 regions: fixed top bar, fixed export bar, one scrolling panel, a stage
+   that never scrolls -- a poster you have to scroll is not a preview. */
+#app {
+  display: grid;
+  grid-template-columns: var(--panel-width) minmax(640px, 1fr);
+  grid-template-rows: var(--topbar-height) 1fr var(--exportbar-height);
+  grid-template-areas: "topbar topbar" "panel stage" "exportbar exportbar";
+  height: 100vh;
+}
+
+#topbar {
+  grid-area: topbar;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+#topbar .spacer { flex: 1; }
+
+#context-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Square icon buttons, still at the 32px minimum target size of §7. */
+#theme-toggle, #help-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--button-height);
+  padding: 0;
+}
+
+#panel {
+  grid-area: panel;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--panel-pad-top) var(--panel-pad-x) var(--space-8);
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+#stage {
+  grid-area: stage;
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: var(--stage-inset);
+  overflow: hidden;
+  background: var(--stage);
+}
+
+#stage-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+}
+
+#exportbar {
+  grid-area: exportbar;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* The poster is the only object in the room; everything else is architecture. */
+#poster-frame {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: var(--poster-shadow);
+}
+
+/* Before the first render there is no poster, and a zero-sized box still casts
+   the one shadow in the app -- a smudge in the middle of an empty stage. */
+#poster-frame[data-ready="false"] { display: none; }
+
+#poster-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--poster-edge);
+  pointer-events: none;
+}
+
+#poster-a, #poster-b {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - var(--topbar-height) - var(--exportbar-height)
+                   - (2 * var(--stage-inset)) - var(--caption-block));
+  transition: opacity var(--motion-crossfade);
+}
+
+/* Two stacked images, and the frame is sized by whichever one is in front: the
+   incoming poster takes the class off before the fade, so a poster that changed
+   shape is never shown stretched into the outgoing one's frame. */
+.poster-back {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.poster-hidden { opacity: 0; }
+
+/* §3.3: a 2px indeterminate line on the stage's top edge. No spinner, no
+   dimming -- dimming a poster while judging its colours is counterproductive. */
+#progress-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--motion-control);
+}
+
+#progress-line[data-active="true"] { opacity: 1; }
+
+#progress-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: var(--accent);
+  animation: sweep var(--motion-sweep) linear infinite;
+}
+
+@keyframes sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(350%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #progress-line::after { animation: none; width: 100%; }
+}
+
+/* The stage's other occupants. Absolute, so none of them shoves the poster off
+   centre when it appears; Tasks 14-17 fill in their contents. */
+#stale-banner, #partial-notice {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - (2 * var(--stage-inset)));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+#stale-banner { top: var(--space-4); }
+#partial-notice { bottom: var(--space-4); }
+
+#stage-progress, #stage-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--stage-inset);
+  background: var(--stage);
+  z-index: 10;
+}
+
+/* Type roles, straight off the §6.2 table. */
+.group-label {
+  font-size: var(--size-group-label);
+  font-weight: var(--weight-group-label);
+  letter-spacing: var(--tracking-group-label);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.field-label {
+  font-size: var(--size-field-label);
+  font-weight: var(--weight-field-label);
+  color: var(--text-muted);
+}
+
+.help {
+  font-size: var(--size-help);
+  line-height: var(--leading-help);
+  color: var(--text-muted);
+}
+
+/* Every dimension, coordinate, percentage, file size and elapsed time. */
+.num {
+  font-family: var(--font-mono);
+  font-size: var(--size-number);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.headline {
+  font-size: var(--size-headline);
+  font-weight: var(--weight-headline);
+  color: var(--text);
+}
+
+input[type="text"], input[type="number"], select {
+  height: var(--control-height);
+  width: 100%;
+  padding: 0 var(--space-2);
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  transition: border-color var(--motion-control), box-shadow var(--motion-control);
+}
+
+button {
+  height: var(--button-height);
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background var(--motion-control), border-color var(--motion-control);
+}
+
+button.primary {
+  height: var(--button-primary-height);
+  width: 100%;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* §7: 2px focus ring at 2px offset, never removed. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.error-text {
+  font-size: var(--size-help);
+  color: var(--danger);
+  border-left: 2px solid var(--danger);
+  padding-left: var(--space-2);
+}
+
+.group { margin-top: var(--group-gap); border-top: 1px solid var(--line);
+         padding-top: var(--group-gap); }
+.group > .group-label { display: block; margin-bottom: var(--group-label-gap); }
+
+/* §1.3 responsive */
+#panel-toggle { display: none; }
+
+@media (min-width: 1400px) { :root { --stage-inset: 64px; } }
+@media (max-width: 1180px) { :root { --panel-width: 340px; } }
+@media (max-width: 1024px) {
+  #app { grid-template-columns: 1fr; grid-template-areas: "topbar" "stage" "exportbar"; }
+  #panel { position: fixed; top: var(--topbar-height); bottom: var(--exportbar-height);
+           left: 0; width: 340px; z-index: 20; transform: translateX(-100%);
+           transition: transform var(--motion-disclosure); }
+  #panel[data-open="true"] { transform: none; }
+  #panel-toggle { display: inline-flex; align-items: center; }
+}
+
+#narrow-window { display: none; }
+
+@media (max-width: 899px) {
+  #app { display: none; }
+  #narrow-window {
+    display: grid;
+    place-content: center;
+    gap: var(--space-2);
+    height: 100vh;
+    padding: var(--space-8);
+    text-align: center;
+  }
+}

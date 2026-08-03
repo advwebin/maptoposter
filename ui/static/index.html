@@ -2,9 +2,60 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>maptoposter Studio</title>
+    <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
-    <p>maptoposter Studio — the interface lands in Task 13.</p>
+    <div id="narrow-window">
+      <p class="headline">maptoposter Studio needs a window at least 900 px wide.</p>
+      <p class="help">Resize the window and it'll come right back.</p>
+    </div>
+
+    <div id="app">
+      <header id="topbar">
+        <strong>maptoposter</strong>
+        <span id="context-line" class="help" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button id="panel-toggle" type="button" aria-controls="panel"
+                aria-expanded="false">Settings</button>
+        <button id="theme-toggle" type="button"
+                aria-label="Switch to dark interface">☾</button>
+        <button id="help-button" type="button" aria-label="Keyboard shortcuts">?</button>
+      </header>
+
+      <aside id="panel" aria-label="Poster settings">
+        <section id="group-mapdata"></section>
+        <section id="group-size" class="group"></section>
+        <section id="group-theme" class="group"></section>
+        <section id="group-text" class="group"></section>
+        <section id="group-logo" class="group"></section>
+        <section id="group-advanced" class="group"></section>
+      </aside>
+
+      <main id="stage">
+        <div id="progress-line" data-active="false" aria-hidden="true"></div>
+        <div id="stale-banner" hidden></div>
+        <div id="stage-inner">
+          <div id="poster-frame" data-ready="false">
+            <img id="poster-a" alt="" />
+            <img id="poster-b" class="poster-back poster-hidden" alt="" />
+          </div>
+          <p id="preview-caption" class="help">Preview · 96 DPI · not export resolution</p>
+        </div>
+        <div id="stage-progress" hidden aria-live="polite"></div>
+        <div id="stage-message" hidden aria-live="assertive"></div>
+        <div id="partial-notice" hidden></div>
+      </main>
+
+      <footer id="exportbar"></footer>
+    </div>
+
+    <noscript>
+      <p class="help">maptoposter Studio needs JavaScript. The command line
+        (<code>python create_map_poster.py</code>) does everything this page does.</p>
+    </noscript>
+
+    <script type="module" src="/static/js/app.js"></script>
   </body>
 </html>
