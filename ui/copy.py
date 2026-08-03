@@ -90,6 +90,23 @@ OVER_COMPUTED_CAP = {
 }
 # Not in §5: the spec's controls cannot produce a zero, but a hand-edited request can.
 PIXELS_POSITIVE = {"title": "Width and height must be at least 1 px.", "body": ""}
+# Not in §5, and needed: §2.1's coordinate fields accept decimal or DMS, so they
+# are the only free-text fields in the app that can be wrong in a way the user
+# has to fix. Without these, an unparseable latitude reaches lat_lon_parser
+# inside the load job and comes back as "Couldn't find Lisbon, Portugal"
+# attached to the Country field -- an error message pointing at the one field
+# that had nothing to do with it. The bodies repeat §5's own placeholders so the
+# accepted formats are stated where the mistake was made.
+BAD_LATITUDE = {
+    "title": "That isn't a latitude.",
+    "body": "Use 38.7077 or 38°42'27\"N.",
+}
+BAD_LONGITUDE = {
+    "title": "That isn't a longitude.",
+    "body": "Use -9.1366 or 9°08'12\"W.",
+}
+LATITUDE_RANGE = {"title": "Latitude must be between -90 and 90.", "body": ""}
+LONGITUDE_RANGE = {"title": "Longitude must be between -180 and 180.", "body": ""}
 FONT_NOT_FOUND = {
     "title": "",
     "body": 'Couldn\'t find "{family}" on Google Fonts — using Roboto.',

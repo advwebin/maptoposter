@@ -1,0 +1,306 @@
+// §2.1 -- the one box that costs twenty seconds. Everything inside it
+// invalidates the OSM fetch; everything outside it is free and instant, and the
+// border is how that promise is taught in one glance.
+
+import { el, message, setText } from "./dom.js";
+import { km, thousands } from "./format.js";
+import { beginLoad } from "./stage.js";
+import { pushSettings, store } from "./app.js";
+
+const MIN_DISTANCE = 1000;              // ui.settings.MIN_DISTANCE_M
+const MAX_DISTANCE = 30000;             // ui.settings.MAX_DISTANCE_M
+const DISTANCE_STEP = 500;
+const TICKS = [5000, 10000, 15000, 20000, 25000];
+const NETWORKS = [["all", "All"], ["drive", "Driving"], ["bike", "Cycling"],
+                  ["walk", "Walking"]];
+
+// §4.7: a disabled control always carries its reason. The first is §3.2
+// verbatim; the other three are this file's own, because §5 has no wording for
+// them -- each names the one thing that would enable the button.
+const REASON_INCOMPLETE = "Add a city and country first.";
+const REASON_LOADING = "This map is already loading.";
+const REASON_COORDS = "Fix the coordinates first.";
+const REASON_FRESH = "This map is already loaded.";
+
+const clampDistance = (value) =>
+  Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, Math.round(Number(value) || 0)));
+
+// Never fight the user for the field they are typing in: the echo being applied
+// may already be a keystroke behind what is on their screen. Everything the
+// server normalises -- the distance clamp -- is clamped here too, so an
+// unfocused field and the echo never disagree about it either.
+function setValue(node, value) {
+  const next = value === null || value === undefined ? "" : String(value);
+  if (node === document.activeElement || node.value === next) return;
+  node.value = next;
+}
+
+export function mountMapData(root) {
+  const commit = (patch) => {
+    store.patchSettings(patch);
+    // The rejection is already announced on the bus by pushSettings itself; an
+    // uncaught one here would be an unhandled rejection per keystroke.
+    pushSettings().catch(() => {});
+  };
+
+  /* ------------------------------------------------------------ the fields */
+
+  const dot = el("span", { id: "mapdata-dot", class: "dirty-dot", hidden: true,
+                           "aria-hidden": "true", textContent: "●" });
+  const cityInput = el("input", { id: "city", type: "text", placeholder: "Lisbon",
+                                  autocomplete: "off",
+                                  oninput: (e) => commit({ city: e.target.value }) });
+  const countryInput = el("input", { id: "country", type: "text",
+                                     placeholder: "Portugal", autocomplete: "off",
+                                     oninput: (e) => commit({ country: e.target.value }) });
+  const geocodeError = el("div", { id: "geocode-error", class: "error-text",
+                                   hidden: true });
+
+  const enterLoads = (event) => {
+    // §3.2: Enter here loads. ⌘↵ is export and is never bound in this card.
+    if (event.key === "Enter" && !loadButton.disabled) beginLoad();
+  };
+  cityInput.addEventListener("keydown", enterLoads);
+  countryInput.addEventListener("keydown", enterLoads);
+
+  const distanceValue = el("output", { id: "distance-value", class: "num" });
+  const rangeInput = el("input", {
+    id: "distance", type: "range", min: String(MIN_DISTANCE), max: String(MAX_DISTANCE),
+    step: String(DISTANCE_STEP), list: "distance-ticks",
+    "aria-describedby": "distance-caption",
+    oninput: (e) => commit({ distance: clampDistance(e.target.value) }),
+  });
+  const numberInput = el("input", {
+    id: "distance-number", class: "num", type: "number", min: String(MIN_DISTANCE),
+    max: String(MAX_DISTANCE), step: String(DISTANCE_STEP), "aria-label": "Area in metres",
+    onchange: (e) => {
+      // §4.7: the number input hard-caps rather than clamping silently, so the
+      // field shows what was actually applied even while it still has focus.
+      const metres = clampDistance(e.target.value);
+      e.target.value = String(metres);
+      commit({ distance: metres });
+    },
+  });
+  const ticks = el("datalist", { id: "distance-ticks" },
+                   TICKS.map((metres) => el("option", { value: String(metres),
+                                                        label: km(metres) })));
+  // Firefox and Safari draw no tick labels for a datalist, and §1.2's card has
+  // them under the track, so they are drawn here. Decorative: the number input
+  // beside the slider is the accessible way to read and set this value.
+  const tickLabels = el("div", { class: "ticks", "aria-hidden": "true" },
+                        TICKS.map((metres) => el("span", {
+                          textContent: km(metres),
+                          style: `left:${((metres - MIN_DISTANCE)
+                                          / (MAX_DISTANCE - MIN_DISTANCE)) * 100}%`,
+                        })));
+  const caption = el("p", { id: "distance-caption", class: "help" });
+
+  const nudgeTitle = el("strong");
+  const nudgeBody = el("span");
+  const nudgeButtons = [
+    el("button", { type: "button", id: "use-driving", textContent: "Use driving roads",
+                   onclick: () => commit({ network_type: "drive" }) }),
+    el("button", { type: "button", id: "dismiss-nudge", "aria-label": "Dismiss",
+                   textContent: "×",
+                   onclick: () => store.patchView({ dismissedLargeArea: true }) }),
+  ];
+  const nudge = el("div", { id: "large-area-notice", class: "notice", hidden: true },
+                   [nudgeTitle, " ", nudgeBody, ...nudgeButtons]);
+
+  const latInput = el("input", {
+    id: "latitude", type: "text", placeholder: "38.7077 or 38°42'27\"N",
+    "aria-describedby": "latitude-error",
+    oninput: (e) => commit({ latitude: e.target.value || null }),
+  });
+  const lonInput = el("input", {
+    id: "longitude", type: "text", placeholder: "-9.1366 or 9°08'12\"W",
+    "aria-describedby": "longitude-error",
+    oninput: (e) => commit({ longitude: e.target.value || null }),
+  });
+  const latError = el("p", { id: "latitude-error", class: "error-text", hidden: true });
+  const lonError = el("p", { id: "longitude-error", class: "error-text", hidden: true });
+  const coords = el("details", { id: "disclosure-coords" }, [
+    el("summary", { textContent: "Set coordinates manually" }),
+    el("label", { class: "field-label", for: "latitude", textContent: "Latitude" }),
+    latInput, latError,
+    el("label", { class: "field-label", for: "longitude", textContent: "Longitude" }),
+    lonInput, lonError,
+    el("p", { class: "help", textContent: "When set, these replace the city lookup. "
+              + "The city and country names are still printed on the poster." }),
+  ]);
+
+  const selectNetwork = (value) => {
+    commit({ network_type: value });
+    const button = networkButtons[NETWORKS.findIndex(([key]) => key === value)];
+    if (button && document.activeElement !== button) button.focus();
+  };
+  // A radiogroup, so arrows move the selection and Tab leaves the group (§7).
+  // Space and Enter are left to the button itself.
+  const networkKeys = (event, value) => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const index = NETWORKS.findIndex(([key]) => key === value);
+    selectNetwork(NETWORKS[(index + step + NETWORKS.length) % NETWORKS.length][0]);
+  };
+  const networkButtons = NETWORKS.map(([value, label]) => el("button", {
+    type: "button", role: "radio", "aria-checked": "false", tabindex: "-1",
+    dataset: { network: value }, textContent: label,
+    onclick: () => selectNetwork(value),
+    onkeydown: (event) => networkKeys(event, value),
+  }));
+  const network = el("div", { id: "network-type", role: "radiogroup",
+                              "aria-label": "Roads to include" }, networkButtons);
+  const roads = el("details", { id: "disclosure-network" }, [
+    el("summary", { textContent: "Choose which roads to include" }),
+    network,
+    el("p", { class: "help", textContent: "Driving is much faster for large cities." }),
+  ]);
+
+  const loadButton = el("button", {
+    id: "load-button", class: "primary", disabled: true,
+    "aria-describedby": "load-help load-reason", textContent: "Load city",
+    onclick: () => beginLoad(),
+  });
+  const loadHelp = el("p", { id: "load-help", class: "help",
+                             textContent: "Takes about 20 seconds the first time. "
+                                          + "Cached after that." });
+  // §4.7: every disabled control carries its reason as words, not only as a
+  // title -- a disabled button gets no pointer events in Firefox, so a tooltip
+  // is the one explanation the people most likely to need it never see.
+  const loadReason = el("p", { id: "load-reason", class: "help", hidden: true });
+
+  const card = el("div", { class: "card", id: "mapdata-card" }, [
+    el("div", { class: "card-head" },
+       [el("span", { class: "group-label", textContent: "Map data" }), dot]),
+    el("label", { class: "field-label", for: "city", textContent: "City" }), cityInput,
+    el("label", { class: "field-label", for: "country", textContent: "Country" }),
+    countryInput, geocodeError,
+    el("div", { class: "slider-row" },
+       [el("label", { class: "field-label", for: "distance", textContent: "Area" }),
+        distanceValue]),
+    rangeInput, ticks, tickLabels, numberInput, caption, nudge,
+    coords, roads,
+    loadButton, loadHelp, loadReason,
+  ]);
+  root.replaceChildren(card);
+
+  // ⌘L / Ctrl+L, one of §7's three shortcuts. Bound here because this is the
+  // field it names.
+  document.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key && event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      cityInput.focus();
+      if (cityInput.select) cityInput.select();
+    }
+  });
+
+  /* ----------------------------------------------------------- the render */
+
+  const fieldError = (node, input, error) => {
+    node.hidden = !error;
+    if (error) setText(node, [error.title, error.body].filter(Boolean).join(" "));
+    input.setAttribute("aria-invalid", error ? "true" : "false");
+  };
+
+  function loadState(state) {
+    const s = state.settings;
+    const server = state.server;
+    const ready = Boolean((s.city || "").trim() && (s.country || "").trim())
+      || Boolean((s.latitude || "").trim() && (s.longitude || "").trim());
+    const badCoords = (server?.errors ?? [])
+      .some((error) => error.field === "latitude" || error.field === "longitude");
+    if (state.view.loading) return REASON_LOADING;
+    if (!ready) return REASON_INCOMPLETE;
+    if (badCoords) return REASON_COORDS;
+    if (server && !server.needs_fetch) return REASON_FRESH;
+    return "";
+  }
+
+  function render(state) {
+    const s = state.settings;
+    const view = state.view;
+    const server = state.server;
+
+    setValue(cityInput, s.city);
+    setValue(countryInput, s.country);
+    setValue(latInput, s.latitude);
+    setValue(lonInput, s.longitude);
+
+    const metres = clampDistance(s.distance);
+    setValue(rangeInput, metres);
+    setValue(numberInput, metres);
+    setText(distanceValue, `${thousands(metres)} m`);
+    setText(caption, server?.distance_caption ?? "");
+
+    networkButtons.forEach((button, index) => {
+      const selected = NETWORKS[index][0] === s.network_type;
+      button.setAttribute("aria-checked", String(selected));
+      button.setAttribute("tabindex", selected ? "0" : "-1");
+    });
+
+    const errors = server?.errors ?? [];
+    fieldError(latError, latInput, errors.find((e) => e.field === "latitude"));
+    fieldError(lonError, lonInput, errors.find((e) => e.field === "longitude"));
+
+    // §2.1: the nudge is dismissible and stays dismissed for the session.
+    const large = (server?.notices ?? []).find((notice) => notice.kind === "large_area");
+    nudge.hidden = !large || view.dismissedLargeArea;
+    if (large && !view.dismissedLargeArea) {
+      setText(nudgeTitle, large.title);
+      setText(nudgeBody, large.body);
+    }
+
+    // §3.6, two of the three coordinated staleness signals; the third is the
+    // banner on the stage. All of them read the server's needs_fetch verdict.
+    const dirty = Boolean(server?.loaded) && Boolean(server?.needs_fetch);
+    dot.hidden = !dirty;
+    card.dataset.dirty = String(dirty);
+
+    const reason = loadState(state);
+    setText(loadButton, view.loading ? "Loading…"
+      : (server?.loaded ? "Update map" : "Load city"));
+    loadButton.disabled = Boolean(reason);
+    loadButton.title = reason;
+    setText(loadReason, reason);
+    loadReason.hidden = !reason;
+
+    // §4.7: one OSM job may be in flight, so the whole card goes quiet for the
+    // duration. Everything outside it stays live -- that is the point of it.
+    [cityInput, countryInput, rangeInput, numberInput, latInput, lonInput,
+     ...networkButtons, ...nudgeButtons].forEach((node) => {
+      node.disabled = view.loading;
+    });
+
+    // §4.2's message is about the attempt that just failed; a new one clears it.
+    if (view.loading) geocodeError.hidden = true;
+  }
+
+  /* ----------------------------------------------------------- the events */
+
+  const openCoords = el("button", {
+    type: "button", id: "open-coords", textContent: "Set coordinates manually",
+    onclick: () => {
+      coords.open = true;
+      latInput.focus();
+    },
+  });
+
+  document.addEventListener("studio:error", (event) => {
+    const payload = event.detail ?? {};
+    // §4.2: geocoding failed on what was typed, so it is answered where it was
+    // typed -- never as a toast, and never on the stage.
+    if (payload.field !== "country") return;
+    geocodeError.replaceChildren(message(payload.title, payload.body), openCoords);
+    geocodeError.hidden = false;
+  });
+
+  // A load that worked answers the failed one. An export finishing says nothing
+  // about whether the city was ever found.
+  document.addEventListener("studio:done", (event) => {
+    if (event.detail?.kind !== "export") geocodeError.hidden = true;
+  });
+
+  store.subscribe(render);
+  render(store.get());
+}

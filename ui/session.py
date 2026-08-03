@@ -33,6 +33,7 @@ from ui.renderqueue import RenderQueue
 from ui.settings import (
     Resolved,
     Settings,
+    coordinate_errors,
     fetch_radius,
     place_key,
     resolve_settings,
@@ -57,6 +58,17 @@ FALLBACK_ANCHOR = "bottom-left"
 BUNDLED_FAMILY = CURATED_FONTS[0]
 
 
+def _partial_message(partial) -> dict:
+    """
+    §4.4's wording, carried by the event that reports the state.
+
+    Showing the notice is the client's job; writing the sentence is not. Every
+    other message on screen comes from ui/copy.py, and a second copy of this one
+    living in JavaScript is a second place for it to drift out of §5.
+    """
+    return copy.formatted(copy.PARTIAL_LAYERS) if partial else {}
+
+
 @dataclass
 class LoadedMap:
     """What the last successful OSM job produced."""
@@ -66,6 +78,11 @@ class LoadedMap:
     label: str
     edge_count: int = 0
     partial_layers: tuple = field(default_factory=tuple)
+    # §3.6's banner names the city and the area that are on screen. The key
+    # carries both, but lower-cased and positional -- "showing lisbon at 18 km"
+    # is not a sentence anyone should have to read.
+    city: str = ""
+    distance: int = 0
 
 
 class StudioSession:
@@ -136,7 +153,7 @@ class StudioSession:
             return None
         return {"label": self.loaded.label, "edge_count": self.loaded.edge_count,
                 "partial_layers": list(self.loaded.partial_layers),
-                "distance": self.loaded.key[3]}
+                "city": self.loaded.city, "distance": self.loaded.distance}
 
     def mark_loaded(self, label: str, edge_count: int = 0, partial=()) -> None:
         """Record a completed job. Tests use it directly to skip the network."""
@@ -159,7 +176,9 @@ class StudioSession:
         with self.lock:
             self.loaded = LoadedMap(key=place_key(s), radius=radius, label=label,
                                     edge_count=edge_count,
-                                    partial_layers=tuple(partial))
+                                    partial_layers=tuple(partial),
+                                    city=s.city.strip() or label,
+                                    distance=s.distance)
 
     # -- the OSM job ------------------------------------------------------
 
@@ -282,6 +301,14 @@ class StudioSession:
         looking in the wrong place, so the cause is classified first and only an
         unclassifiable failure attaches to the country field (§4.3).
         """
+        # Manual coordinates never reach the geocoder at all: lat_lon_parser
+        # raises the same ValueError from inside _resolve_point, and the country
+        # field had nothing to do with it (§4.7).
+        bad = coordinate_errors(s) if s.has_coordinates else []
+        if bad:
+            self._publish_terminal("error", {**bad[0], "kind": "coordinates",
+                                             "detail": str(exc)})
+            return
         kind = classify_fetch_error(exc)
         if kind != "generic":
             self._publish_fetch_error(kind, detail=str(exc))
@@ -324,7 +351,8 @@ class StudioSession:
             self._record_loaded(s, radius, label, edge_count, partial)
         self._publish_terminal("done", {"kind": "load", "label": label,
                                         "partial": partial,
-                                        "edge_count": edge_count})
+                                        "edge_count": edge_count,
+                                        **_partial_message(partial)})
 
     def _run_feature_retry(self) -> None:
         """§4.4: refetch only water and parks -- the two cheap queries."""
@@ -350,7 +378,8 @@ class StudioSession:
                                     point=point, graph_proj=data.graph_proj)
             if self.loaded is not None:
                 self.loaded.partial_layers = tuple(partial)
-        self._publish_terminal("done", {"kind": "layers", "partial": partial})
+        self._publish_terminal("done", {"kind": "layers", "partial": partial,
+                                        **_partial_message(partial)})
 
     # -- rendering --------------------------------------------------------
 

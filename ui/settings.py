@@ -5,6 +5,8 @@ import math
 from dataclasses import dataclass, field, fields
 from typing import Any
 
+from lat_lon_parser import parse
+
 from layout import LOGO_POSITIONS, compute_text_layout
 from presets import (
     DEFAULT_DPI,
@@ -221,13 +223,49 @@ def _error(field_name: str, message: dict, **values) -> dict:
             **copy.formatted(message, **values)}
 
 
+# lat_lon_parser accepts decimal, DMS and a good deal in between, which is why
+# §2.1 offers one free-text field rather than three number inputs per axis.
+# What it does not do is say which of the two fields was wrong, or notice a
+# latitude of 95: it is a parser, not a validator.
+_COORDINATE_RULES = (
+    ("latitude", 90.0, copy.BAD_LATITUDE, copy.LATITUDE_RANGE),
+    ("longitude", 180.0, copy.BAD_LONGITUDE, copy.LONGITUDE_RANGE),
+)
+
+
+def coordinate_errors(s: Settings) -> list[dict]:
+    """
+    §4.7: an unreadable coordinate reddens its own field, not the country's.
+
+    Checked here rather than in the load job because the panel has to be able to
+    say so before the button is pressed -- and because the job's only channel
+    for a failure is the geocode error, which attaches to Country and would send
+    someone to re-spell a city name that was never the problem.
+    """
+    errors: list[dict] = []
+    for name, limit, unreadable, out_of_range in _COORDINATE_RULES:
+        raw = getattr(s, name)
+        if raw is None or not str(raw).strip():
+            continue
+        try:
+            value = parse(raw)
+        except Exception:
+            # ValueError in every case seen, but the parser is regex-driven over
+            # arbitrary user text and this is a validator: it may not raise.
+            errors.append(_error(name, unreadable))
+            continue
+        if abs(value) > limit:
+            errors.append(_error(name, out_of_range))
+    return errors
+
+
 def resolve_settings(s: Settings) -> Resolved:
     """
     Turn a Settings into a SizeSpec plus everything the panel has to display:
     resolved pixels, per-field errors (§4.7), notices (§2.1), the text-layout
     metrics the drag targets need (§3.5), and the two disabled-state flags.
     """
-    errors: list[dict] = []
+    errors: list[dict] = coordinate_errors(s)
     notices: list[dict] = []
 
     dpi = s.dpi
@@ -327,6 +365,22 @@ def distance_caption(distance: int) -> str:
     return copy.DISTANCE_ZONES[-1][1]
 
 
+def stale_message(session) -> dict | None:
+    """
+    §3.6's banner, worded here rather than in the browser.
+
+    The sentence names the city and the area *on screen*, and the panel no
+    longer holds either of those -- they are precisely what the user changed.
+    Only the session knows what was actually downloaded, so only the session can
+    write this line without guessing.
+    """
+    loaded = session.loaded
+    if loaded is None or not session.needs_fetch():
+        return None
+    return copy.formatted(copy.STALE_MAP, city=loaded.city,
+                          distance=f"{loaded.distance / 1000:g}")
+
+
 def settings_response(session) -> dict:
     """The exact body POST /api/settings returns."""
     s, resolved = session.settings, session.resolved
@@ -347,4 +401,5 @@ def settings_response(session) -> dict:
         "needs_fetch": session.needs_fetch(),
         "loading": session.is_loading(),
         "loaded": session.loaded_summary(),
+        "stale": stale_message(session),
     }

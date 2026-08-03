@@ -379,7 +379,9 @@ input[type="text"], input[type="number"], select {
   background: var(--surface);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-control);
-  transition: border-color var(--motion-control), box-shadow var(--motion-control);
+  /* Border only: §6.3 allows one shadow in this app and the poster has it, so
+     there is never a box-shadow here to transition. */
+  transition: border-color var(--motion-control);
 }
 
 button {
@@ -419,6 +421,158 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .group { margin-top: var(--group-gap); border-top: 1px solid var(--line);
          padding-top: var(--group-gap); }
 .group > .group-label { display: block; margin-bottom: var(--group-label-gap); }
+
+/* §2.1 -- the box that costs twenty seconds. A hairline and 8 px of radius is
+   the whole treatment: everything inside it goes back to OpenStreetMap, and
+   §6.3 allows exactly one shadow in this app, which the poster already has. */
+.card {
+  padding: var(--space-4);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  transition: border-color var(--motion-control);
+}
+
+/* §3.6, the second of three coordinated staleness signals. */
+.card[data-dirty="true"] { border-color: var(--accent); }
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-4);
+}
+
+.dirty-dot { font-size: 10px; color: var(--accent); }
+
+/* §6.3 rhythm: 4 px from a label to its input, 12 px from an input to the next
+   label, 16 px above the primary button, 8 px from it to its helper text. */
+.card .field-label { display: block; margin-bottom: var(--space-1); }
+#city, #country, #latitude, #longitude { margin-bottom: var(--space-3); }
+.error-text { display: block; margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
+
+.slider-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: var(--space-4);
+  margin-bottom: var(--space-1);
+}
+
+/* accent-color leaves the platform's own slider in place -- its track and thumb
+   already clear §7's 3:1 -- and only recolours it. A hand-built track would be
+   four vendor pseudo-elements and a worse thumb. */
+#distance { width: 100%; margin: 0; accent-color: var(--accent); }
+
+/* Firefox and Safari draw no labels for a datalist, so §1.2's tick row is drawn
+   here, each label placed at its own value rather than spread evenly. */
+.ticks { position: relative; height: 16px; margin-top: var(--space-1); }
+.ticks > span {
+  position: absolute;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--size-number);
+  color: var(--text-faint);
+}
+
+#distance-number { margin-top: var(--space-2); }
+#distance-caption { margin-top: var(--space-2); }
+
+#network-type { display: flex; gap: var(--space-1); margin-top: var(--space-2); }
+#network-type > button { flex: 1; height: var(--control-height); }
+#network-type > button[aria-checked="true"] {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.notice {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-size: var(--size-help);
+  line-height: var(--leading-help);
+  color: var(--text-muted);
+}
+
+.notice button { margin: var(--space-2) var(--space-2) 0 0; }
+#dismiss-nudge { width: var(--button-height); }
+
+#load-button { margin-top: var(--space-4); }
+#load-help, #load-reason { margin-top: var(--space-2); }
+
+/* §5's disclosures read "+ Set coordinates manually". ::marker is the modern
+   way and Safari still answers to neither it nor list-style on a summary, so
+   the glyph is drawn as content and every marker the UA might add is removed. */
+details > summary {
+  margin-top: var(--space-3);
+  font-size: var(--size-help);
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+details > summary::-webkit-details-marker { display: none; }
+details > summary::marker { content: ""; }
+details > summary::before { content: "+ "; }
+details[open] > summary::before { content: "− "; }
+details[open] > summary { margin-bottom: var(--space-2); }
+details .help { margin-top: var(--space-2); }
+
+/* §3.2: the list and the §4.3 messages stand where the poster was -- centred on
+   the stage, with their own rows left-aligned and a measure that stays readable. */
+.stage-block {
+  display: grid;
+  justify-self: center;
+  justify-items: start;
+  gap: var(--space-3);
+  max-width: 52ch;
+}
+
+/* §3.2 the progress list. One row per real pipeline stage, greyed while a row
+   is waiting for one of the two Overpass slots. */
+.stage-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage-list li[data-state="pending"], .stage-list li[data-state="waiting"] {
+  color: var(--text-faint);
+}
+
+.stage-list li[data-state="failed"] { color: var(--danger); }
+
+.bar { width: 240px; max-width: 100%; height: 2px; background: var(--line-strong); }
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--motion-control);
+}
+
+#stage-progress button, #stage-message button { margin-top: var(--space-2); }
+/* Both stage notices are one flex row: a two-word button broken across two
+   lines reads as two controls. */
+#stale-banner button, #partial-notice button { white-space: nowrap; }
+#stage-message > p, #stage-message pre { max-width: 46ch; }
+#stage-message pre {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+/* §6.4: banners enter with a 160 ms fade and a 4 px rise, and nothing else. */
+#stale-banner { animation: rise var(--motion-banner) ease-out; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translate(-50%, 4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
 
 /* §1.3 responsive */
 #panel-toggle { display: none; }

@@ -1,6 +1,8 @@
 import { api } from "./api.js";
 import { createStore, DEFAULTS, debounce } from "./store.js";
 import { thousands } from "./format.js";
+import { mountMapData } from "./panel-mapdata.js";
+import { mountStage } from "./stage.js";
 
 export const store = createStore();
 
@@ -28,7 +30,9 @@ const SERVER_ERROR = {
 };
 
 // A rejection carrying a status reached the server; one without it did not.
-function errorPayload(error) {
+// Exported because every module that calls the API needs the same verdict for
+// the same rejection -- three copies of this would be three different messages.
+export function errorPayload(error) {
   return error.payload ?? (error.status ? SERVER_ERROR : TRANSPORT_ERROR);
 }
 
@@ -373,6 +377,8 @@ async function boot() {
   // --- mount point: Tasks 14-17 each add one mountX(...) call here. Everything
   // must be mounted before the first pushSettings(), because the groups render
   // themselves from the studio:settings event it fires. ---
+  mountStage(el("stage"));
+  mountMapData(el("group-mapdata"));
 
   store.patchView({ booted: true });
   try {

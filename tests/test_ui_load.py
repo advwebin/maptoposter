@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from progress import emit
+from ui import copy
 from ui import session as session_module
 from ui.events import EventBus, format_sse
 from ui.server import create_app
@@ -584,3 +585,84 @@ def test_events_endpoint_declares_the_sse_content_type(app_with_fake_osm):
         response = client.get("/api/events")
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.headers["cache-control"] == "no-cache"
+
+
+def test_the_partial_notice_carries_its_wording_from_ui_copy(monkeypatch,
+                                                             app_with_fake_osm,
+                                                             tiny_graph):
+    """
+    §4.4's notice is the client's to show and §5's to word. Sending the sentence
+    with the event is what keeps a second copy of it out of the JavaScript.
+    """
+    monkeypatch.setattr(session_module, "fetch_all",
+                        _fake_fetch_all(tiny_graph, None, None))
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        client.post("/api/load")
+        session = get_session(app)
+        session.wait_for_load(timeout=5)
+        _, payload = session.events.history()[-1]
+    assert payload["title"] == copy.PARTIAL_LAYERS["title"]
+    assert payload["body"] == copy.PARTIAL_LAYERS["body"]
+
+
+def test_a_complete_load_says_nothing_about_missing_layers(app_with_fake_osm):
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        client.post("/api/load")
+        session = get_session(app)
+        session.wait_for_load(timeout=5)
+        _, payload = session.events.history()[-1]
+    assert payload["partial"] == []
+    assert "title" not in payload and "body" not in payload
+
+
+def test_an_unreadable_coordinate_fails_on_its_own_field(app_with_fake_osm):
+    """
+    §4.7. lat_lon_parser raises inside _resolve_point, and the generic geocode
+    handler would attach that to Country -- pointing at the one field that had
+    nothing to do with it.
+    """
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json={**VENICE, "latitude": "north-ish",
+                                           "longitude": "12.3346"})
+        client.post("/api/load")
+        session = get_session(app)
+        assert session.wait_for_load(timeout=5)
+        name, payload = session.events.history()[-1]
+    assert (name, payload["field"], payload["kind"]) == ("error", "latitude",
+                                                         "coordinates")
+    assert payload["title"] == copy.BAD_LATITUDE["title"]
+    assert session.is_loading() is False
+
+
+def test_a_readable_coordinate_pair_skips_the_geocoder_entirely(app_with_fake_osm):
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json={**VENICE, "latitude": "45.4372",
+                                           "longitude": "12.3346"})
+        client.post("/api/load")
+        session = get_session(app)
+        assert session.wait_for_load(timeout=5)
+        names = [name for name, _ in session.events.history()]
+        cached = [payload for name, payload in session.events.history()
+                  if name == "geocode_done"][0]
+    assert names[:2] == ["geocode_start", "geocode_done"]
+    assert cached["cached"] is True          # the stage row says "Used saved coordinates"
+    assert session.loaded is not None
+
+
+def test_the_loaded_summary_remembers_the_city_as_it_was_typed(app_with_fake_osm):
+    """§3.6's banner reads it; place_key only has it lower-cased."""
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json={**VENICE, "city": "VENICE"})
+        client.post("/api/load")
+        session = get_session(app)
+        session.wait_for_load(timeout=5)
+        summary = session.loaded_summary()
+    assert summary["city"] == "VENICE"
+    assert summary["distance"] == 2000

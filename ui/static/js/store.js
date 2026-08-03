@@ -19,7 +19,12 @@ export const DEFAULTS = {
 
 const INITIAL_VIEW = {
   booted: false,
+  // Two separate facts, because Cancel (§3.2) separates them: `loading` is the
+  // server's -- a job is in flight, so the Map data card stays disabled and one
+  // job stays one job -- and `watching` is this browser's, which the user is
+  // allowed to give up on while the download finishes and warms the cache.
   loading: false,
+  watching: false,
   stages: {},            // layer -> "pending" | "running" | "done" | "cached" | "failed"
   loadStartedAt: null,
   rendering: false,

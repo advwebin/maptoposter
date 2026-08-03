@@ -9,6 +9,7 @@ from layout import LOGO_POSITIONS
 from presets import MAX_PIXELS_PER_SIDE, PRESETS, resolve_size
 from render import compensated_distance
 from themes import get_available_themes
+from ui import copy
 from ui.server import create_app
 from ui.session import StudioSession, get_session
 from ui.settings import (
@@ -19,6 +20,7 @@ from ui.settings import (
     OVERFETCH_HEIGHT_IN,
     OVERFETCH_WIDTH_IN,
     Settings,
+    coordinate_errors,
     distance_caption,
     fetch_radius,
     place_key,
@@ -363,3 +365,121 @@ def test_settings_endpoint_reports_resolved_dimensions_and_captions():
     assert payload["distance_caption"] == "Whole metro area — Tokyo, Mumbai"
     assert payload["fetch_radius"] == compensated_distance(18000, 16.0, 9.0)
     assert payload["loaded"] is None
+
+
+# §2.1's coordinate fields take decimal or DMS, so they are the only free text in
+# the app that can be wrong in a way the user has to fix. lat_lon_parser parses
+# both and validates neither: it has no opinion on a latitude of 95, and it
+# cannot say which of the two fields it choked on.
+COORDINATE_CASES = [
+    ({"latitude": "38.7077", "longitude": "-9.1366"}, []),
+    ({"latitude": "38°42'27\"N", "longitude": "9°08'12\"W"}, []),
+    ({"latitude": "90", "longitude": "-180"}, []),
+    ({"latitude": None, "longitude": None}, []),
+    ({"latitude": "", "longitude": ""}, []),
+    ({"latitude": "north-ish", "longitude": "-9.1366"}, ["latitude"]),
+    ({"latitude": "38.7077", "longitude": "somewhere"}, ["longitude"]),
+    ({"latitude": "nope", "longitude": "nor this"}, ["latitude", "longitude"]),
+    ({"latitude": "95", "longitude": "-9.1366"}, ["latitude"]),
+    ({"latitude": "38.7077", "longitude": "200"}, ["longitude"]),
+    # Only one filled: the geocoder still runs (place_key needs both), and a
+    # half-entered coordinate is not yet a mistake.
+    ({"latitude": "38.7077", "longitude": None}, []),
+]
+
+
+@pytest.mark.parametrize("changes,expected", COORDINATE_CASES)
+def test_a_bad_coordinate_reddens_its_own_field(changes, expected):
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = client.post("/api/settings",
+                              json={**DEFAULT_SETTINGS, "city": "Lisbon",
+                                    "country": "Portugal", **changes}).json()
+    fields = [error["field"] for error in payload["errors"]]
+    assert fields == expected
+    # §4.2's message lands on Country, and a coordinate failure must never be
+    # mistaken for one -- that would send someone to re-spell a city name that
+    # was never the problem.
+    assert "country" not in fields
+
+
+def test_the_coordinate_errors_say_what_the_field_accepts():
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = client.post("/api/settings",
+                              json={**DEFAULT_SETTINGS, "latitude": "up a bit",
+                                    "longitude": "300"}).json()
+    lat, lon = payload["errors"]
+    assert (lat["title"], lat["body"]) == (copy.BAD_LATITUDE["title"],
+                                           copy.BAD_LATITUDE["body"])
+    assert lat["kind"] == "validation"
+    assert lon["title"] == copy.BAD_LONGITUDE["title"]
+
+
+def test_a_latitude_of_95_is_out_of_range_rather_than_unreadable():
+    """95 is a perfectly good longitude, which is why the parser accepts it."""
+    error, = coordinate_errors(_settings(latitude="95", longitude="-9.1366"))
+    assert error["title"] == copy.LATITUDE_RANGE["title"]
+
+
+def test_the_range_check_does_not_trust_the_parser_to_do_it(monkeypatch):
+    """
+    lat_lon_parser happens to reject anything past 180 itself, so today the
+    longitude range check is a second lock on the same door. It stays: the
+    parser is a regex over free text, its bounds are not part of its contract,
+    and a longitude of 361 reaching osmnx is a request for a place that is not
+    on the planet.
+    """
+    monkeypatch.setattr("ui.settings.parse", lambda value: 361.0)
+    error, = coordinate_errors(_settings(longitude="361"))
+    assert (error["field"], error["title"]) == ("longitude",
+                                                copy.LONGITUDE_RANGE["title"])
+
+
+def test_a_hostile_coordinate_never_raises():
+    """resolve_settings runs on every keystroke; it may not throw on any of them."""
+    for value in ("1e400", "--", "38.7077.1", "NaN", "∞", "0" * 400):
+        assert isinstance(coordinate_errors(_settings(latitude=value,
+                                                      longitude=value)), list)
+
+
+def test_the_stale_banner_names_the_city_and_area_that_are_on_screen():
+    """
+    §3.6's sentence is the server's, because the panel no longer holds either
+    number: the city and the distance in it are precisely what the user changed.
+    """
+    app = create_app()
+    loaded = {**DEFAULT_SETTINGS, "city": "Lisbon", "country": "Portugal",
+              "distance": 18000}
+    with TestClient(app, base_url=BASE_URL) as client:
+        assert client.post("/api/settings", json=loaded).json()["stale"] is None
+        get_session(app).mark_loaded(label="Lisbon, Portugal")
+        assert client.post("/api/settings", json=loaded).json()["stale"] is None
+        dirty = client.post("/api/settings",
+                            json={**loaded, "distance": 20000}).json()
+    assert dirty["stale"]["body"] == ("Showing Lisbon at 18 km. "
+                                      "Your changes need a new download.")
+    assert dirty["loaded"]["distance"] == 18000      # what was fetched, not what is asked
+
+
+def test_the_stale_banner_does_not_round_a_half_kilometre_away():
+    app = create_app()
+    loaded = {**DEFAULT_SETTINGS, "city": "Venice", "country": "Italy",
+              "distance": 4500}
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=loaded)
+        get_session(app).mark_loaded(label="Venice, Italy")
+        dirty = client.post("/api/settings", json={**loaded, "city": "Verona"}).json()
+    assert dirty["stale"]["body"].startswith("Showing Venice at 4.5 km.")
+
+
+def test_a_theme_change_never_raises_the_stale_banner():
+    """The whole promise of the Map data card: everything outside it is free."""
+    app = create_app()
+    loaded = {**DEFAULT_SETTINGS, "city": "Venice", "country": "Italy",
+              "distance": 2000}
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=loaded)
+        get_session(app).mark_loaded(label="Venice, Italy")
+        payload = client.post("/api/settings",
+                              json={**loaded, "theme": "noir", "preset": "hd"}).json()
+    assert payload["stale"] is None
+    assert payload["needs_fetch"] is False
