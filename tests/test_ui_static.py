@@ -361,6 +361,25 @@ def test_no_animation_declares_two_timing_functions():
         assert len(found) <= 1, f"{shorthand!r} expands to {expanded!r}"
 
 
+def test_the_export_bar_can_give_before_the_primary_action_leaves_the_screen():
+    """
+    §2.7: the export bar is one fixed-height row, so it cannot wrap -- and
+    `#exportbar > * { flex: 0 0 auto }` also stopped anything from shrinking.
+    A DONE row with a real filename then measured 1160 px inside a 1024 px
+    window and carried the Export button off the right edge. The filename is
+    the only variable-width run in the bar, so it is the part that must be
+    allowed to shrink and truncate.
+    """
+    css = _code((STATIC / "style.css").read_text(encoding="utf-8"))
+    block = re.search(r"#export-result\s*\{([^}]*)\}", css)
+    assert block, "#export-result must still be styled"
+    body = block.group(1)
+    assert re.search(r"flex:\s*0\s+1\s", body), "the filename run must be allowed to shrink"
+    assert re.search(r"min-width:\s*0", body), "a flex item needs min-width:0 to shrink below content"
+    truncation = re.search(r"#export-result\s*>\s*span:first-child\s*\{([^}]*)\}", css)
+    assert truncation and "ellipsis" in truncation.group(1), "the filename must truncate, not clip"
+
+
 def test_no_input_grows_a_shadow_on_focus():
     """
     §6.3: exactly one shadow exists in this app and the poster has it. A focus

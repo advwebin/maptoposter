@@ -867,11 +867,25 @@ details .help { margin-top: var(--space-2); }
 #export-button { width: auto; padding: 0 var(--space-4); }
 #export-reason, #vector-advisory { max-width: 40ch; }
 
+/* "Nothing stretches" left nothing able to give, either: a DONE row carrying a
+   long filename measured 1160 px inside a 1024 px window, and the part pushed
+   past the edge was the primary action -- the one thing the rule above exists
+   to keep in its corner. The bar is one fixed-height row by design, so it
+   cannot wrap; the filename is its only variable-width run, so the filename is
+   what truncates. */
 #export-result {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--size-help);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+#export-result > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Because the server is local the file already exists on disk, so DONE offers
