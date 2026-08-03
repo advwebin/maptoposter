@@ -7,13 +7,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import Body, FastAPI, Response
+from fastapi import Body, FastAPI, File, Form, Response, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from ui import copy
 from ui.catalog import bootstrap_payload
+from ui.logo import validate_logo
 from ui.session import get_session
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -34,19 +35,22 @@ NO_STORE = {"Cache-Control": "no-store"}
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
-    Nothing to start; two things to stop.
+    Nothing to start; three things to stop.
 
     The render worker and the SSE bus both outlive any single request, so
     without this a test app -- or a reloaded dev server -- leaves a thread
-    behind per instance. `getattr` rather than `get_session`: shutting down
-    must not be the thing that creates a session, and spawning a render
-    thread purely to close it is exactly that.
+    behind per instance. The uploaded logo outlives the process itself: a temp
+    file nobody deletes is one megabyte of somebody's desktop wallpaper left in
+    /tmp per run. `getattr` rather than `get_session`: shutting down must not be
+    the thing that creates a session, and spawning a render thread purely to
+    close it is exactly that.
     """
     yield
     session = getattr(app.state, "session", None)
     if session is not None:
         session.renders.close()
         session.events.close()
+        session.set_logo(None)
 
 
 def create_app() -> FastAPI:
@@ -113,6 +117,36 @@ def create_app() -> FastAPI:
                                 status_code=500, headers=NO_STORE)
         return Response(content=job.result, media_type="image/png",
                         headers=NO_STORE)
+
+    @app.post("/api/logo")
+    def upload_logo(file: UploadFile = File(...),
+                    force: str = Form(default="")) -> JSONResponse:
+        """
+        Take a logo file, or say exactly why not (§4.5).
+
+        400 rather than 422: every verdict here is about the file's contents,
+        and the panel renders `title`/`body` the same way it renders every
+        other field error. `force=true` is the "Use it anyway" button on the
+        very-large-image warning, sent as a form field because it rides along
+        with the same multipart body as the retry of the file itself.
+        """
+        session = get_session(app)
+        upload, error = validate_logo(file.filename or "logo", file.file.read(),
+                                      force=(force == "true"))
+        if error is not None:
+            return JSONResponse(error, status_code=400)
+        # Installed and described as one step, or a second upload landing
+        # between the two answers this request with the other file's name.
+        with session.lock:
+            session.set_logo(upload)
+            return JSONResponse({"logo": session.logo_summary(),
+                                 "notices": upload.notices})
+
+    @app.delete("/api/logo")
+    def remove_logo() -> JSONResponse:
+        session = get_session(app)
+        session.set_logo(None)
+        return JSONResponse({"logo": None})
 
     @app.get("/api/events")
     def events() -> StreamingResponse:

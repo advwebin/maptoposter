@@ -26,6 +26,8 @@ from themes import load_theme
 from ui import copy
 from ui.catalog import CURATED_FONTS
 from ui.events import EventBus
+from ui.logo import LogoUpload
+from ui.logo import discard as discard_logo
 from ui.renderqueue import RenderQueue
 from ui.settings import (
     Resolved,
@@ -86,7 +88,7 @@ class StudioSession:
         self.resolved: Resolved = resolve_settings(self.settings)
         self.data: FetchedData | None = None
         self.loaded: LoadedMap | None = None
-        self.logo = None
+        self.logo: LogoUpload | None = None
         self.events = EventBus()
         self.renders = RenderQueue()
         self._job: threading.Thread | None = None
@@ -350,6 +352,37 @@ class StudioSession:
 
     def font_error(self) -> dict | None:
         return self._font_error
+
+    def set_logo(self, upload: LogoUpload | None) -> None:
+        """
+        Install an upload, deleting whatever it replaces.
+
+        The session owns the temp file, so the swap and the delete are one step
+        under the lock: two of these arrive on two threadpool threads if the
+        user picks a second file while the first is still uploading, and an
+        interleaving that assigns one and deletes the other leaves the renderer
+        pointed at a path that no longer exists.
+
+        An export or preview already in flight holds the old path and reads it
+        when it gets to the logo, so replacing a logo mid-render can fail that
+        one render. It is a preview the panel is about to supersede anyway
+        (newest wins), and the alternative is refcounting temp files against
+        jobs that may never run.
+        """
+        with self.lock:
+            if self.logo is not None and (upload is None
+                                          or upload.path != self.logo.path):
+                discard_logo(self.logo)
+            self.logo = upload
+
+    def logo_summary(self) -> dict | None:
+        """What the panel shows about the current logo. No path: §4.5 shows a
+        name, and the temp path is server-side plumbing."""
+        with self.lock:
+            if self.logo is None:
+                return None
+            return {"filename": self.logo.filename, "width": self.logo.width,
+                    "height": self.logo.height, "format": self.logo.fmt}
 
     def logo_spec(self, settings: Settings | None = None,
                   resolved: Resolved | None = None) -> LogoSpec | None:

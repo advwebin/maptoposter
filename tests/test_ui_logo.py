@@ -1,0 +1,267 @@
+"""Logo validation and upload. Pure bytes in, pure verdicts out."""
+
+import io
+import os
+import tempfile
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from ui import logo as logo_module
+from ui.logo import MAX_LOGO_SIDE, discard, validate_logo
+from ui.server import create_app
+from ui.session import get_session
+from ui.settings import DEFAULT_SETTINGS
+
+# TrustedHostMiddleware rejects TestClient's default "testserver" Host.
+BASE_URL = "http://127.0.0.1"
+
+
+def _png_bytes(width=200, height=100):
+    buffer = io.BytesIO()
+    Image.new("RGBA", (width, height), (255, 0, 0, 128)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _jpeg_bytes(width=200, height=100):
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (255, 0, 0)).save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def validate():
+    """validate_logo, with every temp file it accepts cleaned up afterwards."""
+    accepted = []
+
+    def call(filename, blob, **kwargs):
+        upload, error = validate_logo(filename, blob, **kwargs)
+        accepted.append(upload)
+        return upload, error
+
+    yield call
+    for upload in accepted:
+        discard(upload)
+
+
+# -- verdicts (§4.5) -----------------------------------------------------
+
+
+def test_png_is_accepted_with_no_notices(validate):
+    upload, error = validate("mark.png", _png_bytes())
+    assert error is None
+    assert upload.fmt == "PNG" and (upload.width, upload.height) == (200, 100)
+    assert upload.notices == []
+
+
+def test_jpeg_is_accepted_with_the_transparency_hint(validate):
+    upload, error = validate("mark.jpg", _jpeg_bytes())
+    assert error is None
+    assert upload.notices[0]["body"].startswith("JPEGs have no transparency")
+
+
+def test_unsupported_extension_names_the_file(validate):
+    upload, error = validate("logo.svg", b"<svg/>")
+    assert upload is None
+    assert error["title"] == "PNG or JPEG only."
+    assert error["body"] == "`logo.svg` isn't supported yet."
+    assert error["field"] == "logo" and error["recoverable"] is False
+
+
+def test_a_png_extension_over_other_bytes_is_still_wrong_type(validate):
+    """The extension is a claim; the decoder is the authority."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(buffer, format="GIF")
+    upload, error = validate("mark.png", buffer.getvalue())
+    assert upload is None
+    assert error["kind"] == "wrong_type"
+
+
+def test_unreadable_bytes_are_rejected(validate):
+    upload, error = validate("mark.png", b"not an image")
+    assert upload is None
+    assert error["title"] == "Can't read that file."
+
+
+def test_truncated_bytes_are_rejected(validate):
+    """The header parses; there is no image behind it."""
+    blob = _png_bytes()
+    upload, error = validate("mark.png", blob[:len(blob) // 2])
+    assert upload is None
+    assert error["kind"] == "unreadable"
+
+
+def test_enormous_dimensions_are_flagged_but_recoverable(validate):
+    blob = _png_bytes(MAX_LOGO_SIDE + 1, 10)
+    upload, error = validate("huge.png", blob)
+    assert upload is None
+    assert error["title"] == "That's a very large image."
+    assert error["recoverable"] is True
+
+
+def test_force_accepts_an_enormous_image(validate):
+    blob = _png_bytes(MAX_LOGO_SIDE + 1, 10)
+    upload, error = validate("huge.png", blob, force=True)
+    assert error is None and upload is not None
+
+
+def test_an_oversize_file_is_flagged_on_bytes_alone(validate, monkeypatch):
+    """A modest-sized image can still be a 20 MB file."""
+    monkeypatch.setattr(logo_module, "MAX_LOGO_BYTES", 32)
+    upload, error = validate("mark.png", _png_bytes())
+    assert upload is None and error["kind"] == "huge"
+    upload, error = validate("mark.png", _png_bytes(), force=True)
+    assert error is None and upload is not None
+
+
+def test_force_does_not_excuse_a_file_the_renderer_cannot_open(validate):
+    """"Use it anyway" is the size warning's escape hatch, not every check's."""
+    assert validate("mark.png", b"not an image", force=True)[1]["kind"] == "unreadable"
+    assert validate("logo.svg", b"<svg/>", force=True)[1]["kind"] == "wrong_type"
+
+
+# -- the temp file -------------------------------------------------------
+
+
+def test_the_stored_file_holds_exactly_the_uploaded_bytes(validate):
+    blob = _png_bytes()
+    upload, _ = validate("mark.png", blob)
+    with open(upload.path, "rb") as handle:
+        assert handle.read() == blob
+    # The bytes are renamed into place, so no half-written file is left behind.
+    assert not os.path.exists(upload.path + ".part")
+
+
+def test_the_temp_path_is_never_built_from_the_uploaded_name(validate):
+    """Path confinement: the filename is display text, never a location."""
+    upload, _ = validate("../../../etc/pwned.png", _png_bytes())
+    name = os.path.basename(upload.path)
+    assert "pwned" not in name and name.endswith(".png")
+    assert name.startswith(logo_module.TEMP_PREFIX)
+    assert os.path.dirname(upload.path) == tempfile.gettempdir()
+
+
+def test_a_path_like_filename_is_shown_as_its_base_name(validate):
+    upload, _ = validate("C:\\Users\\me\\marque.png", _png_bytes())
+    assert upload.filename == "marque.png"
+
+
+def test_a_control_character_never_reaches_the_message(validate):
+    upload, error = validate("bad\r\nname\x00.svg", b"<svg/>")
+    assert upload is None
+    assert error["body"] == "`badname.svg` isn't supported yet."
+
+
+def test_discard_is_safe_to_call_twice(validate):
+    upload, _ = validate("mark.png", _png_bytes())
+    discard(upload)
+    discard(upload)
+    discard(None)
+    assert not os.path.exists(upload.path)
+
+
+# -- the session ---------------------------------------------------------
+
+
+def test_replacing_an_upload_deletes_the_one_it_displaced(validate):
+    from ui.session import StudioSession
+
+    session = StudioSession()
+    try:
+        first, _ = validate("a.png", _png_bytes())
+        second, _ = validate("b.png", _png_bytes())
+        session.set_logo(first)
+        session.set_logo(second)
+        assert not os.path.exists(first.path)
+        assert session.logo_summary() == {"filename": "b.png", "width": 200,
+                                          "height": 100, "format": "PNG"}
+        session.set_logo(None)
+        assert session.logo_summary() is None
+        assert not os.path.exists(second.path)
+    finally:
+        session.renders.close()
+
+
+# -- the endpoints -------------------------------------------------------
+
+
+def test_upload_endpoint_stores_the_file_and_reports_it():
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.png", _png_bytes(), "image/png")})
+        payload = response.json()
+        session = get_session(app)
+        assert response.status_code == 200
+        assert payload["logo"]["filename"] == "mark.png"
+        assert payload["notices"] == []
+        assert session.logo is not None
+        stored = session.logo.path
+        assert client.delete("/api/logo").json()["logo"] is None
+        assert session.logo is None
+    assert not os.path.exists(stored), "removing a logo deletes its temp file"
+
+
+def test_upload_endpoint_returns_the_jpeg_notice():
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.jpg", _jpeg_bytes(),
+                                               "image/jpeg")})
+    assert response.json()["logo"]["format"] == "JPEG"
+    assert response.json()["notices"][0]["body"].startswith("JPEGs have no")
+
+
+def test_upload_endpoint_rejects_a_bad_file_with_the_spec_message():
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("logo.svg", b"<svg/>",
+                                               "image/svg+xml")})
+    assert response.status_code == 400
+    assert response.json()["title"] == "PNG or JPEG only."
+
+
+def test_upload_endpoint_takes_the_use_it_anyway_path():
+    blob = _png_bytes(MAX_LOGO_SIDE + 1, 10)
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        warned = client.post("/api/logo",
+                             files={"file": ("huge.png", blob, "image/png")})
+        forced = client.post("/api/logo",
+                             files={"file": ("huge.png", blob, "image/png")},
+                             data={"force": "true"})
+        assert get_session(app).logo is not None
+    assert (warned.status_code, warned.json()["recoverable"]) == (400, True)
+    assert forced.status_code == 200
+
+
+def test_replacing_a_logo_deletes_the_previous_temp_file():
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/logo", files={"file": ("a.png", _png_bytes(), "image/png")})
+        first = get_session(app).logo.path
+        client.post("/api/logo", files={"file": ("b.png", _png_bytes(), "image/png")})
+        second = get_session(app).logo.path
+    assert first != second
+    assert not os.path.exists(first)
+    # Shutdown owns the last one: temp files must not outlive the process.
+    assert not os.path.exists(second)
+
+
+def test_the_uploaded_logo_reaches_the_render_options():
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/logo", files={"file": ("mark.png", _png_bytes(), "image/png")})
+        session = get_session(app)
+        assert session.render_options(preview=True).logo.path == session.logo.path
+
+
+def test_the_stored_file_is_one_the_renderer_can_actually_open():
+    """The whole point of the temp file: layout.place_logo does Image.open(path)."""
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json={**DEFAULT_SETTINGS, "preset": "a4",
+                                           "logo_position": "top-left"})
+        client.post("/api/logo", files={"file": ("mark.png", _png_bytes(), "image/png")})
+        assert oct(os.stat(get_session(app).logo.path).st_mode)[-3:] == "600"
+        assert client.post("/api/preview").status_code == 200
