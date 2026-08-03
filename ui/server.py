@@ -184,10 +184,18 @@ def create_app() -> FastAPI:
         Every way this ends is answered on this response. An export is the one
         job nothing supersedes, so a failure that only went to the event bus
         would be a click that produced no file and said nothing.
+
+        One at a time: a second click while the first is still rendering is a
+        second file the user did not ask for, so it answers 409 -- a state, not
+        an error, exactly like /api/load.
         """
         session = get_session(app)
-        job = session.renders.submit(session.export_poster)   # never droppable
-        job.wait()
+        with session.export_slot() as claimed:
+            if not claimed:
+                return JSONResponse({"kind": "busy"}, status_code=409,
+                                    headers=NO_STORE)
+            job = session.renders.submit(session.export_poster, droppable=False)
+            job.wait()
         if job.dropped:
             # Only reachable once the queue is closed, i.e. during shutdown.
             return JSONResponse({"kind": "cancelled",

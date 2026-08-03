@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+import osmnx as ox
+
 from layout import LOGO_POSITIONS
 from osm_fetch import CACHE_DIR
 from presets import DEFAULT_DPI, PRESETS
@@ -14,6 +16,17 @@ from ui.settings import DEFAULT_SETTINGS
 # to be standing. Anchor the output folder to the repo root -- the same place the
 # CLI writes to when run from a checkout -- rather than to that cwd.
 POSTERS_DIR = Path(__file__).resolve().parent.parent / "posters"
+
+# OSMnx keeps its downloaded responses in its own folder; osm_fetch has already
+# placed it by the time this module is imported. Read once -- nothing moves it
+# afterwards, and both the size shown and the files deleted must mean the same
+# folder for the whole run.
+RESPONSE_CACHE_DIR = Path(ox.settings.cache_folder)
+
+# The only shape this app writes at the top of CACHE_DIR. Anything else in
+# there belongs to whoever put it there -- $CACHE_DIR can point at a directory
+# that is not ours alone, and the default sits in a checkout.
+PICKLE_GLOB = "*.pkl"
 
 # §2.2 -- three bands that map to what the file is *for*, in spec order.
 PRESET_BANDS = {
@@ -135,12 +148,39 @@ def recent_places(limit: int = 6) -> list[dict]:
     return places
 
 
+def cache_files() -> list[Path]:
+    """
+    Every file this app put in the cache: its pickles and the OSMnx responses.
+
+    One definition, two callers. The number the panel shows and the set the
+    Clear cache button deletes have to be the same files, or the count never
+    reaches zero after a clear -- or, worse, the button promises to free bytes
+    that belong to somebody else's directory.
+
+    Deduplicated by resolved path because the response cache normally sits
+    *inside* CACHE_DIR, and a file counted twice is a wrong number either way.
+    """
+    found: dict[Path, Path] = {}
+    for path in sorted(Path(CACHE_DIR).glob(PICKLE_GLOB)):
+        if path.is_file():
+            found[path.resolve()] = path
+    responses = Path(RESPONSE_CACHE_DIR)
+    if responses.exists():
+        for path in sorted(responses.rglob("*")):
+            if path.is_file():
+                found[path.resolve()] = path
+    return list(found.values())
+
+
 def cache_size_bytes() -> int:
-    """Total bytes under CACHE_DIR, pickles and OSMnx response cache alike."""
-    directory = Path(CACHE_DIR)
-    if not directory.exists():
-        return 0
-    return sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
+    """Bytes this app is holding in the cache -- what Clear cache would free."""
+    total = 0
+    for path in cache_files():
+        try:
+            total += path.stat().st_size
+        except OSError:              # deleted between the listing and the stat
+            continue
+    return total
 
 
 def bootstrap_payload() -> dict:

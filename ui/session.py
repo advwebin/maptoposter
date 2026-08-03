@@ -92,6 +92,7 @@ class StudioSession:
         self.logo: LogoUpload | None = None
         self.last_export: dict | None = None
         self._exports = 0
+        self._exporting = False
         self.events = EventBus()
         self.renders = RenderQueue()
         self._job: threading.Thread | None = None
@@ -490,6 +491,30 @@ class StudioSession:
                         facecolor=options.theme["bg"], preview=True,
                         progress=self.publish)
             return buffer.getvalue()
+
+    @contextmanager
+    def export_slot(self) -> Iterator[bool]:
+        """
+        Claim the one export slot, or report that it is taken.
+
+        Exports are never dropped, so without this a double-click queues two
+        full-resolution renders and writes two files a second apart -- the
+        second of which nobody asked for. Same shape as the OSM job's guard
+        (§4.5): the check and the claim are one atomic step, because both
+        clicks land on their own threadpool thread.
+        """
+        with self.lock:
+            claimed = not self._exporting
+            self._exporting = True
+        try:
+            yield claimed
+        finally:
+            if claimed:
+                with self.lock:
+                    self._exporting = False
+
+    def is_exporting(self) -> bool:
+        return self._exporting
 
     def export_poster(self) -> dict:
         """

@@ -129,12 +129,25 @@ def test_recent_places_handles_multiword_cities(tmp_path, monkeypatch):
     assert catalog.recent_places() == [{"city": "New York", "country": "Usa"}]
 
 
-def test_cache_size_counts_every_file(tmp_path, monkeypatch):
+def test_cache_size_counts_the_pickles_and_the_response_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(catalog, "RESPONSE_CACHE_DIR", tmp_path / "osmnx")
     (tmp_path / "a.pkl").write_bytes(b"0" * 10)
     (tmp_path / "osmnx").mkdir()
     (tmp_path / "osmnx" / "b.json").write_bytes(b"0" * 5)
     assert catalog.cache_size_bytes() == 15
+
+
+def test_cache_size_counts_only_what_this_app_wrote(tmp_path, monkeypatch):
+    """It is the number next to a delete button, so it must mean the same files."""
+    monkeypatch.setattr(catalog, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(catalog, "RESPONSE_CACHE_DIR", tmp_path / "osmnx")
+    (tmp_path / "a.pkl").write_bytes(b"0" * 10)
+    (tmp_path / "notes.txt").write_bytes(b"0" * 999)
+    (tmp_path / "someone-elses-cache").mkdir()
+    (tmp_path / "someone-elses-cache" / "big.pack").write_bytes(b"0" * 999)
+    assert catalog.cache_size_bytes() == 10
+    assert [p.name for p in catalog.cache_files()] == ["a.pkl"]
 
 
 def test_bootstrap_endpoint_serves_the_catalogue():

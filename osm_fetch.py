@@ -16,14 +16,26 @@ from tqdm import tqdm
 
 from progress import ProgressFn, emit
 
-CACHE_DIR_PATH = os.environ.get("CACHE_DIR", "cache")
+# Anchored to this file, not to the cwd. `maptoposter-ui` is a console script
+# and the CLI runs from wherever the user is standing, so a relative "cache"
+# means the same city is downloaded again per directory -- and it means the
+# UI's Clear cache button empties a folder that is not the one being filled,
+# in a directory full of somebody else's files. $CACHE_DIR still wins.
+CACHE_DIR_PATH = os.environ.get("CACHE_DIR") or str(Path(__file__).resolve().parent
+                                                    / "cache")
 CACHE_DIR = Path(CACHE_DIR_PATH)
-CACHE_DIR.mkdir(exist_ok=True)
+try:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    # A read-only install directory. The fetch path creates the folder when it
+    # has something to write and reports the failure there; importing the
+    # module must not be the thing that dies.
+    pass
 
 # Persistent OSMnx response cache: repeat renders of the same city skip the network.
 ox.settings.use_cache = True
 if "CACHE_DIR" in os.environ:
-    ox.settings.cache_folder = str(Path(os.environ["CACHE_DIR"]) / "osmnx")
+    ox.settings.cache_folder = str(CACHE_DIR / "osmnx")
 else:
     ox.settings.cache_folder = str(Path.home() / ".cache" / "maptoposter")
 

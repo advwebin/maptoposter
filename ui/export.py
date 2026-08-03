@@ -9,27 +9,23 @@ import tempfile
 import threading
 from pathlib import Path, PurePath
 
-import osmnx as ox
 from matplotlib.figure import Figure
 
 import create_map_poster
-from osm_fetch import CACHE_DIR
 from progress import ProgressFn
 from render import RenderOptions, save_figure
-from ui import copy
+from ui import catalog, copy
+# Read on every call, so a test -- or a future setting -- can move the folder.
 from ui.catalog import POSTERS_DIR
 
-# OSMnx keeps its downloaded responses separately from our pickles. Read once:
-# nothing in the process moves it after import, and osm_fetch has already
-# pointed it inside CACHE_DIR when the environment asks for a custom cache.
-RESPONSE_CACHE_DIR = Path(ox.settings.cache_folder)
-
-# {city_slug}_{theme}_{YYYYMMDD}_{HHMMSS}.{ext} -- generate_output_filename's own
-# shape. The slug is a lowercased city with spaces underscored, so it may hold
-# anything a city name may hold, in any script; the timestamp is the part that
-# makes this a name *this server produced* rather than any file in the folder.
-# Separators and NULs are excluded so a name can never address a subdirectory.
-POSTER_NAME = re.compile(r"[^/\\\x00]+_\d{8}_\d{6}\.(?:png|svg|pdf)", re.IGNORECASE)
+# {city_slug}_{theme}_{YYYYMMDD}_{HHMMSS}[_n].{ext} -- generate_output_filename's
+# own shape, plus the counter that keeps two exports inside one second apart.
+# The slug is a lowercased city with spaces underscored, so it may hold anything
+# a city name may hold, in any script; the timestamp is the part that makes this
+# a name *this server produced* rather than any file in the folder. Separators
+# and NULs are excluded so a name can never address a subdirectory.
+POSTER_NAME = re.compile(r"[^/\\\x00]+_\d{8}_\d{6}(?:_\d+)?\.(?:png|svg|pdf)",
+                         re.IGNORECASE)
 
 # Bytes land in a `.{poster name}.{unique}.part` file and are renamed into
 # place. The leading dot is what keeps an export killed mid-write from leaving
@@ -107,11 +103,39 @@ def _discard(path: Path | None) -> None:
         pass
 
 
-def _write_detail(exc: OSError, temp: Path | None, final: Path | None) -> str:
-    """The errno text, talking about the file the user asked for."""
+def _unique(path: Path) -> Path:
+    """
+    `path`, or the first free `name_2`, `name_3`... beside it.
+
+    generate_output_filename's timestamp has one-second resolution, so two
+    exports in the same second collide -- and os.replace would silently
+    overwrite the first, which is the one failure mode where the user is told a
+    file was written and it is not the file they were shown.
+    """
+    if not path.exists():
+        return path
+    for number in range(2, 1000):
+        candidate = path.with_name(f"{path.stem}_{number}{path.suffix}")
+        if not candidate.exists():
+            return candidate
+    return path
+
+
+def _write_detail(exc: OSError, final: Path | None) -> str:
+    """
+    The errno text, talking about the file the user asked for.
+
+    Both the temp file and the *failure to create* it name a path built from
+    the poster's name with a dot in front. Neither is a thing the user can act
+    on, and both are gone by the time they read the message, so anything with
+    that prefix is rewritten to the poster's own path before the tempdir sweep.
+    """
     text = str(exc)
-    if temp is not None and final is not None:
-        text = text.replace(str(temp), str(final))
+    if final is not None:
+        # A lambda, not a replacement string: a Windows path is full of
+        # backslashes and re.sub reads those as group references.
+        temp_prefix = re.escape(str(final.parent / f".{final.name}"))
+        text = re.sub(temp_prefix + r"[^\s'\"]*", lambda _: str(final), text)
     return safe_detail(text)
 
 
@@ -132,7 +156,7 @@ def write_poster(fig: Figure, options: RenderOptions, city: str, theme_name: str
     final: Path | None = None
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        final = directory / poster_filename(city, theme_name, fmt)
+        final = _unique(directory / poster_filename(city, theme_name, fmt))
         handle, raw = tempfile.mkstemp(dir=directory, prefix=f".{final.name}.",
                                        suffix=TEMP_SUFFIX)
         os.close(handle)
@@ -144,7 +168,7 @@ def write_poster(fig: Figure, options: RenderOptions, city: str, theme_name: str
     except OSError as exc:
         _discard(temp)
         raise ExportError({"kind": "write", **copy.formatted(copy.EXPORT_WRITE_FAIL),
-                           "detail": _write_detail(exc, temp, final)}) from exc
+                           "detail": _write_detail(exc, final)}) from exc
     except BaseException:
         # KeyboardInterrupt lands here, and so does anything matplotlib raises.
         # Neither leaves the temp file behind; both are reported by the caller.
@@ -194,26 +218,25 @@ def reveal_in_file_manager(path: Path) -> None:
 
 def clear_caches() -> dict:
     """
-    Delete the pickle cache and the OSMnx response cache (§2.7).
+    Delete what this app put in the cache: its pickles and the responses (§2.7).
+
+    Deliberately not "empty the cache folder". $CACHE_DIR can point anywhere
+    the user likes and the default sits in a checkout, so a blanket sweep here
+    is a button that deletes whatever else happens to live in that directory --
+    catalog.cache_files is the one definition of what is ours, shared with the
+    size the panel shows so the two can never disagree.
 
     A file that will not delete is skipped rather than raising: the button
     reports what it actually freed, and one locked file must not leave the rest
-    of the cache in place. Directories are emptied and then removed bottom-up,
-    so "clear cache" does not leave a tree of empty folders behind.
+    of the cache in place.
     """
     removed = freed = 0
-    for root in (Path(CACHE_DIR), Path(RESPONSE_CACHE_DIR)):
-        if not root.exists():
+    for path in catalog.cache_files():
+        try:
+            size = path.stat().st_size
+            path.unlink()
+        except OSError:
             continue
-        for path in sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True):
-            try:
-                if path.is_dir():
-                    path.rmdir()
-                    continue
-                size = path.stat().st_size
-                path.unlink()
-            except OSError:
-                continue
-            removed += 1
-            freed += size
+        removed += 1
+        freed += size
     return {"removed": removed, "freed_bytes": freed}
