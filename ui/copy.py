@@ -71,6 +71,10 @@ EXPORT_WRITE_FAIL = {
     "title": "Couldn't save the file.",
     "body": "Check that `posters/` exists and is writable.",
 }
+# Not in §5: the spec has no wording for matplotlib itself failing, which is
+# either a bug or an unreadable font/logo file. The body carries the exception
+# text -- there is nothing more useful to say and nothing for the user to fix.
+RENDER_FAIL = {"title": "Couldn't draw the poster.", "body": "{detail}"}
 LARGE_AREA = {
     "title": "Large area.",
     "body": "Switching to Driving roads loads several times faster and still reads "

@@ -3,13 +3,16 @@
 import os
 import threading
 import webbrowser
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import AsyncIterator
 
-from fastapi import Body, FastAPI
+from fastapi import Body, FastAPI, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from ui import copy
 from ui.catalog import bootstrap_payload
 from ui.session import get_session
 
@@ -23,9 +26,28 @@ DEFAULT_PORT = 8765
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """
+    Nothing to start; two things to stop.
+
+    The render worker and the SSE bus both outlive any single request, so
+    without this a test app -- or a reloaded dev server -- leaves a thread
+    behind per instance. `getattr` rather than `get_session`: shutting down
+    must not be the thing that creates a session, and spawning a render
+    thread purely to close it is exactly that.
+    """
+    yield
+    session = getattr(app.state, "session", None)
+    if session is not None:
+        session.renders.close()
+        session.events.close()
+
+
 def create_app() -> FastAPI:
     """Build the app. One process, one user, one session -- see ui/session.py."""
-    app = FastAPI(title="maptoposter Studio", docs_url=None, redoc_url=None)
+    app = FastAPI(title="maptoposter Studio", docs_url=None, redoc_url=None,
+                  lifespan=_lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -61,6 +83,30 @@ def create_app() -> FastAPI:
         if not get_session(app).retry_feature_layers():
             return JSONResponse({"kind": "busy"}, status_code=409)
         return JSONResponse({"kind": "started"}, status_code=202)
+
+    @app.post("/api/preview")
+    def preview() -> Response:
+        """
+        The current settings as a 96 DPI PNG. Newest wins.
+
+        The request blocks on the render worker instead of handing back a job
+        id: a preview is worth nothing to the client until the pixels exist.
+        A superseded one is worth less than nothing -- returning it would paint
+        an older poster over a newer one -- so it answers 409 and the panel
+        waits for the render that replaced it.
+        """
+        session = get_session(app)
+        job = session.renders.submit(session.preview_png, droppable=True)
+        job.wait()
+        if job.dropped:
+            return JSONResponse({"kind": "superseded"}, status_code=409)
+        if job.error is not None:
+            return JSONResponse({"kind": "render",
+                                 **copy.formatted(copy.RENDER_FAIL,
+                                                  detail=str(job.error))},
+                                status_code=500)
+        return Response(content=job.result, media_type="image/png",
+                        headers={"Cache-Control": "no-store"})
 
     @app.get("/api/events")
     def events() -> StreamingResponse:

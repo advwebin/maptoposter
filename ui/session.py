@@ -1,11 +1,18 @@
 """The single in-memory session. One process, one user, one poster in progress."""
 
+import io
 import threading
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from typing import Iterator
 
+import matplotlib.pyplot as plt
 import osmnx as ox
 from lat_lon_parser import parse
+from matplotlib.figure import Figure
 
+from font_management import load_fonts
+from layout import LogoSpec
 from osm_fetch import (
     PARK_TAGS,
     WATER_TAGS,
@@ -14,9 +21,12 @@ from osm_fetch import (
     fetch_features,
     get_coordinates,
 )
-from render import FetchedData
+from render import FetchedData, RenderOptions, render_poster_figure, save_figure
+from themes import load_theme
 from ui import copy
+from ui.catalog import CURATED_FONTS
 from ui.events import EventBus
+from ui.renderqueue import RenderQueue
 from ui.settings import (
     Resolved,
     Settings,
@@ -30,6 +40,18 @@ from ui.settings import (
 # down" also explains a throttle, but "wait a minute and try again" is actively
 # wrong advice for a dead connection.
 _ERROR_SEVERITY = {"generic": 0, "throttled": 1, "offline": 2}
+
+# layout.LOGO_POSITIONS has no bottom-centre anchor, so §3.5's "moves to bottom
+# centre" lands on the nearest thing compute_logo_box can express. The UI still
+# shows the spec's note and its Undo link (Task 16).
+FALLBACK_ANCHOR = "bottom-left"
+
+# The picker's first entry is the three Roboto weights bundled in the repo
+# (§2.4). It is not a Google Fonts family, so it must never be downloaded --
+# taken from the list rather than retyped, because a mismatch here silently
+# sends "Roboto (bundled)" to fonts.googleapis.com and shows a font error for
+# the one family that can never fail.
+BUNDLED_FAMILY = CURATED_FONTS[0]
 
 
 @dataclass
@@ -64,13 +86,19 @@ class StudioSession:
         self.resolved: Resolved = resolve_settings(self.settings)
         self.data: FetchedData | None = None
         self.loaded: LoadedMap | None = None
-        self.fonts: dict | None = None
         self.logo = None
         self.events = EventBus()
+        self.renders = RenderQueue()
         self._job: threading.Thread | None = None
         self._layers: dict = {}
         self._job_done = threading.Event()
         self._job_done.set()
+        # Its own lock: resolving a family can spend ten seconds on Google
+        # Fonts, and `lock` may not be held for anything that slow.
+        self._font_lock = threading.Lock()
+        self._font_family: str | None = None
+        self._font_error: dict | None = None
+        self.fonts: dict | None = load_fonts()
 
     def apply_settings(self, payload: dict) -> dict:
         # resolve_settings is pure and the expensive half, so do it before the
@@ -291,6 +319,137 @@ class StudioSession:
             if self.loaded is not None:
                 self.loaded.partial_layers = tuple(partial)
         self.publish("done", {"kind": "layers", "partial": partial})
+
+    # -- rendering --------------------------------------------------------
+
+    def load_session_fonts(self, settings: Settings | None = None) -> dict | None:
+        """
+        Resolve the selected family, caching per family (§4.6).
+
+        load_fonts downloads up to three weights with a 10 s timeout and falls
+        back to Roboto on failure; the UI must never claim a font it isn't
+        using, so a failure is recorded and surfaced.
+        """
+        s = settings if settings is not None else self.settings
+        family = s.font_family
+        with self._font_lock:
+            if family == self._font_family:
+                return self.fonts
+            self._font_error = None
+            if not family or family == BUNDLED_FAMILY:
+                self.fonts = load_fonts()
+            else:
+                fonts = load_fonts(family)
+                if fonts is None:
+                    self._font_error = copy.formatted(copy.FONT_NOT_FOUND,
+                                                      family=family)
+                    fonts = load_fonts()
+                self.fonts = fonts
+            self._font_family = family
+            return self.fonts
+
+    def font_error(self) -> dict | None:
+        return self._font_error
+
+    def logo_spec(self, settings: Settings | None = None,
+                  resolved: Resolved | None = None) -> LogoSpec | None:
+        """
+        The LogoSpec for the current settings, with §3.5's fallback applied.
+
+        compute_logo_box anchors above-title to lay.title_y, which only exists
+        when the title block is at the bottom; with top or none it silently
+        falls back to y = 0.07. Rather than ship that surprise, the anchor is
+        substituted here and the UI says so.
+        """
+        if self.logo is None:
+            return None
+        if settings is None or resolved is None:
+            settings, resolved = self._snapshot()
+        position = settings.logo_position
+        if position == "above-title" and not resolved.above_title_enabled:
+            position = FALLBACK_ANCHOR
+        return LogoSpec(path=self.logo.path, position=position,
+                        size=settings.logo_size,
+                        opacity=settings.logo_opacity)
+
+    def _snapshot(self) -> tuple[Settings, Resolved]:
+        """The settings/resolved pair read as the one value it is."""
+        with self.lock:
+            return self.settings, self.resolved
+
+    def render_data(self) -> FetchedData:
+        """Loaded data, or the placeholder poster's empty frame (§3.1)."""
+        with self.lock:
+            data = self.data
+        if data is not None:
+            return data
+        return FetchedData(graph=None, water=None, parks=None, point=(0.0, 0.0))
+
+    def render_options(self, *, preview: bool) -> RenderOptions:
+        """
+        Everything that turns this session's data into one specific poster.
+
+        The lock is held only across the read of the settings/resolved pair:
+        resolving a font may go to the network and rendering is slower still,
+        and a settings POST must not wait for either.
+        """
+        s, resolved = self._snapshot()
+        size = resolved.size
+        if preview:
+            # 1:1 figure-fraction mapping for the drag targets -- no tight bbox.
+            size = replace(size, exact_pixels=True)
+        return RenderOptions(
+            theme=load_theme(s.theme), size=size,
+            # The user's RAW distance. render_poster_figure applies the aspect
+            # compensation itself; fetch_radius is the fetcher's number, and
+            # passing that here would compensate twice and crop the poster to a
+            # fraction of the area asked for.
+            dist=s.distance,
+            display_city=s.poster_city,
+            display_country=s.poster_country,
+            text_position=s.text_position,
+            logo=self.logo_spec(s, resolved),
+            fonts=self.load_session_fonts(s),
+        )
+
+    @contextmanager
+    def _figure(self, options: RenderOptions) -> Iterator[Figure]:
+        """
+        Render one figure and close it, whatever happens next.
+
+        pyplot's figure registry is global and process-lived, so a figure
+        abandoned by a raising save is never collected -- someone retrying a
+        failing export leaks a full-resolution canvas per attempt.
+        render_poster_figure can also raise part way through, after creating
+        the figure but before returning it, which is why the sweep is taken
+        around the call rather than only around the figure it hands back.
+
+        Diffing the global registry is only sound because every figure in this
+        process is made on the render worker (see RenderQueue).
+        """
+        existing = set(plt.get_fignums())
+        try:
+            yield render_poster_figure(self.render_data(), options,
+                                       progress=self.publish)
+        finally:
+            for number in set(plt.get_fignums()) - existing:
+                plt.close(number)
+
+    def preview_png(self) -> bytes:
+        """
+        The current settings as a PREVIEW_DPI PNG. Runs on the render worker.
+
+        Always the exact-pixel save path: the preview image's pixels have to map
+        1:1 onto figure fractions or the drag targets land in the wrong place.
+        The CLI's --preview keeps its tight-bbox crop.
+        """
+        options = self.render_options(preview=True)
+        with self._figure(options) as fig:
+            buffer = io.BytesIO()
+            save_figure(fig, buffer, options.size, "png",
+                        facecolor=options.theme["bg"], preview=True,
+                        progress=self.publish)
+            return buffer.getvalue()
 
 
 _CREATE_LOCK = threading.Lock()
