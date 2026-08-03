@@ -286,6 +286,14 @@ export function mountLogo(root) {
   dropzone.addEventListener("keydown", (event) => {
     if (event.target !== dropzone) return;
     if (event.key !== "Enter" && event.key !== " ") return;
+    // The other half of panel-mapdata's rule: this handler acts in the target
+    // phase, before the same keydown reaches shortcuts.js on document, so
+    // without this ⌘↵ with the zone focused opens a native file dialog on top
+    // of the export it asked for. Every *button* in the app is safe from this
+    // by construction -- shortcuts.js preventDefaults, which cancels the
+    // activation the browser would otherwise perform -- but a hand-written
+    // Enter listener has already run by then.
+    if (event.metaKey || event.ctrlKey) return;
     event.preventDefault();
     file.click();
   });

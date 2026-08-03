@@ -1350,12 +1350,24 @@ try {
   check(id("export-result").textContent === doneRow,
         `the bus copy of the export was rendered again: ${id("export-result").textContent}`);
 
-  // §7: ⌘↵ exports rather than loading.
+  // §7: ⌘↵ exports rather than loading -- and it is fired from the city field
+  // on purpose. That is the field ⌘L focuses and the field where a bare Enter
+  // loads, so it is the one place where one keypress could reach two handlers:
+  // the input's own, in the target phase, and shortcuts.js's on document. Both
+  // running means an unwanted twenty-second Overpass download alongside the
+  // export, reached by two documented shortcuts in a row.
   const exportCalls = () => calls.filter((call) => call === "POST /api/export").length;
+  const loadCalls = () => calls.filter((call) => call === "POST /api/load").length;
   const before = exportCalls();
-  fire(document, "keydown", { key: "Enter", metaKey: true });
+  const beforeLoads = loadCalls();
+  check(load.disabled === false,
+        "this check is only meaningful while Load is pressable");
+  id("city").focus();
+  fire(id("city"), "keydown", { key: "Enter", metaKey: true });
   await settle();
   check(exportCalls() === before + 1, "⌘↵ did not export");
+  check(loadCalls() === beforeLoads,
+        "⌘↵ in the city field started a load as well as an export");
   check(id("export-result").textContent.includes("venice_terracotta_20260102_120000.png"),
         `second export: ${id("export-result").textContent}`);
 
@@ -1389,6 +1401,19 @@ try {
   check(id("vector-advisory").hidden === true,
         "the vector advisory outlived the vector format");
   check(id("adv-dpi").disabled === false, "the DPI row never came back");
+
+  // The same target-phase collision on §2.5's drop zone, which also hand-writes
+  // an Enter listener: without a modifier guard ⌘↵ with the zone focused opens
+  // a native file dialog on top of the export it asked for. Every *button* in
+  // the app is safe from this by construction -- shortcuts.js preventDefaults,
+  // which cancels the activation the browser would otherwise perform.
+  const picksBefore = picks;
+  const exportsBefore = exportCalls();
+  id("logo-dropzone").focus();
+  fire(id("logo-dropzone"), "keydown", { key: "Enter", metaKey: true });
+  await settle();
+  check(picks === picksBefore, "⌘↵ on the drop zone opened the file picker as well");
+  check(exportCalls() === exportsBefore + 1, "⌘↵ from the drop zone did not export");
 
   /* --- §2.7 Advanced ------------------------------------------------------ */
 

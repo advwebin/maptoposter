@@ -59,8 +59,15 @@ export function mountMapData(root) {
                               textContent: LABEL_ONLY });
 
   const enterLoads = (event) => {
-    // §3.2: Enter here loads. ⌘↵ is export and is never bound in this card.
-    if (event.key === "Enter" && !loadButton.disabled) beginLoad();
+    // §3.2: Enter here loads. ⌘↵ is export, and it is never *bound* in this
+    // card -- but a keydown on this input reaches this handler in the target
+    // phase and then bubbles to shortcuts.js's on document, so without the
+    // modifier check one press does both. That is the worst pair to run
+    // together: ⌘L focuses this very field, so the two documented shortcuts in
+    // sequence would start a twenty-second Overpass download alongside the
+    // export, and the load's own start() would wipe the stage notices with it.
+    if (event.key !== "Enter" || event.metaKey || event.ctrlKey) return;
+    if (!loadButton.disabled) beginLoad();
   };
   cityInput.addEventListener("keydown", enterLoads);
   countryInput.addEventListener("keydown", enterLoads);
