@@ -14,12 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from ui import copy
+import layout
+from ui import copy, session
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "ui" / "static"
 MODULES = sorted((STATIC / "js").glob("*.js"))
 HARNESS = ROOT / "tests" / "js" / "boot_harness.mjs"
+GEOMETRY = ROOT / "tests" / "js" / "geometry_test.mjs"
 
 NODE = shutil.which("node")
 requires_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -59,6 +61,55 @@ def test_the_app_boots_and_runs_a_load_under_a_stubbed_dom():
                             capture_output=True, text=True, timeout=180)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.rstrip().endswith("PASS")
+
+
+@requires_node
+def test_the_logo_geometry_agrees_with_the_layout_engine():
+    """
+    §3.5's overlay reimplements compute_logo_box in JavaScript, and nothing
+    between the two files would notice them drifting apart. The node side
+    asserts the same numbers tests/test_layout.py does.
+    """
+    result = subprocess.run([NODE, str(GEOMETRY)], cwd=ROOT,
+                            capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.rstrip().endswith("PASS")
+
+
+@pytest.mark.parametrize("name,value", [("LOGO_MARGIN", layout._LOGO_MARGIN),
+                                        ("ABOVE_TITLE_GAP", layout._ABOVE_TITLE_GAP)],
+                         ids=["margin", "above_title_gap"])
+def test_the_drag_overlay_uses_the_pipelines_own_margins(name, value):
+    """The other half of the mirror: the JS numbers are layout.py's numbers."""
+    found = re.search(rf"export const {name} = ([\d.]+);", _source("logo-drag.js"))
+    assert found is not None, f"{name} is not declared in logo-drag.js"
+    assert float(found.group(1)) == value
+
+
+def test_the_substituted_anchor_is_the_sessions_own():
+    """
+    The handle has to be drawn where the poster actually put the logo, which is
+    session.FALLBACK_ANCHOR rather than the anchor the setting still names.
+    """
+    found = re.search(r'export const FALLBACK_ANCHOR = "([^"]+)";',
+                      _source("logo-drag.js"))
+    assert found is not None and found.group(1) == session.FALLBACK_ANCHOR
+
+
+def test_the_picker_offers_every_anchor_the_pipeline_has():
+    """
+    §2.5's picker is the whole inventory or it is a lie: an anchor added to
+    layout.LOGO_POSITIONS and left out of here is one the UI cannot reach.
+    """
+    source = _source("panel-logo.js")
+    cells = re.search(r"const ANCHOR_CELLS = \[(.*?)\];", source, re.S)
+    labels = re.search(r"const ANCHOR_LABELS = \{(.*?)\};", source, re.S)
+    assert cells is not None and labels is not None
+    assert sorted(re.findall(r'position: "([^"]+)"', cells.group(1))) \
+        == sorted(layout.LOGO_POSITIONS)
+    # Every cell also needs a name to be announced by (§7).
+    assert sorted(re.findall(r'"([^"]+)":', labels.group(1))) \
+        == sorted(layout.LOGO_POSITIONS)
 
 
 # City names, country names, logo filenames and the server's own error bodies
@@ -144,6 +195,28 @@ SPEC_COPY = {
         "Country label",
         "Roboto (bundled)",
     ),
+    "panel-logo.js": (
+        "Logo",
+        "Drop a PNG or JPEG here",
+        "browse",
+        "Replace",
+        "Remove",
+        "Logo position",
+        "Top left",
+        "Top centre",
+        "Top right",
+        "Above title",
+        "Bottom left",
+        "Bottom right",
+        # §4.7's reason for the one anchor that can be unavailable.
+        "Available when the title block is at the bottom.",
+        "Use it anyway",
+        "Choose another",
+        "Undo",
+        "Width",
+        "Opacity",
+        "% of poster",
+    ),
 }
 
 
@@ -164,6 +237,18 @@ def test_the_cancel_notice_is_ui_copy_word_for_word():
     text = _source("stage.js")
     assert copy.CANCELLED["title"] in text
     assert copy.CANCELLED["body"].replace("{city}", "${place}") in text
+
+
+def test_the_moved_anchor_note_is_ui_copy_word_for_word():
+    """
+    §3.5's note has no endpoint to come from either: session.logo_spec
+    substitutes the anchor at render time, and the settings echo carries the
+    ingredients for the sentence rather than the sentence. So it lives in both
+    places, and this is what keeps them one sentence -- including the
+    documented deviation from §5's "bottom centre", which is a place
+    layout.LOGO_POSITIONS cannot express.
+    """
+    assert copy.LOGO_ANCHOR_MOVED["body"] in _source("panel-logo.js")
 
 
 @pytest.mark.parametrize("message", [copy.PARTIAL_LAYERS, copy.LARGE_AREA],

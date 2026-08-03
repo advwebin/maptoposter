@@ -196,8 +196,20 @@ class Element {
   // a scenario that "passes" by clicking a button the user cannot press is
   // testing a page that does not exist.
   click() { if (!this.disabled) fire(this, "click"); }
-  // Enough of a box for the drag maths in later tasks; nothing here reads it yet.
-  getBoundingClientRect() { return { top: 0, left: 0, width: 100, height: 100 }; }
+  // A 400x600 poster with its top-left corner at (20, 10) on the page. Every
+  // element reports the same box, which is exactly what the real page does for
+  // #poster-frame and the image inside it -- the frame shrink-wraps the image --
+  // and it is enough for the §3.5 drag maths to be checked against real numbers
+  // rather than against zeroes.
+  getBoundingClientRect() { return { top: 10, left: 20, width: 400, height: 600,
+                                     right: 420, bottom: 610 }; }
+
+  // Pointer capture is a no-op here: the harness delivers every pointer event to
+  // the element the scenario names, which is what capture guarantees in a
+  // browser. Present at all because the drag calls both, and a missing method is
+  // a TypeError in the middle of a pointerdown.
+  setPointerCapture() {}
+  releasePointerCapture() {}
 }
 
 class StubEvent {
@@ -207,6 +219,12 @@ class StubEvent {
     this.key = options.key;
     this.metaKey = Boolean(options.metaKey);
     this.ctrlKey = Boolean(options.ctrlKey);
+    // Pointer and drag events. clientX/clientY are page coordinates, read
+    // against getBoundingClientRect above.
+    this.pointerId = options.pointerId ?? 1;
+    this.clientX = options.clientX ?? 0;
+    this.clientY = options.clientY ?? 0;
+    this.dataTransfer = options.dataTransfer;
     this.cancelBubble = false;
     this.defaultPrevented = false;
   }
@@ -346,7 +364,10 @@ const BOOTSTRAP = {
   fonts: ["Roboto (bundled)", "Inter", "Noto Sans JP", "Noto Sans KR"],
   // §4.6: already on this machine's disk, so choosing it shows nothing at all.
   cached_fonts: ["Noto Sans KR"],
-  logo_positions: ["above-title"],
+  // layout.LOGO_POSITIONS, in its own order: §3.5's drag draws one target per
+  // entry, so a short list here would test a picker nobody ships.
+  logo_positions: ["top-left", "top-center", "top-right", "bottom-left",
+                   "bottom-right", "above-title"],
   suggestions: [{ city: "Venice", country: "Italy", distance: 4000 },
                 { city: "Paris", country: "France", distance: 10000 }],
   recents: [{ city: "Lisbon", country: "Portugal" }],
@@ -360,8 +381,11 @@ const BOOTSTRAP = {
 const server = {
   settings: { ...BOOTSTRAP.defaults, distance: 18000, network_type: "all", format: "png",
               latitude: null, longitude: null },
-  width_px: 3508, height_px: 4961, dpi: 300, exact_pixels: true, aspect: 0.707,
-  errors: [], notices: [], layout: null, dpi_enabled: true, above_title_enabled: true,
+  width_px: 3508, height_px: 4961, dpi: 300, exact_pixels: true, aspect: 3508 / 4961,
+  errors: [], notices: [], dpi_enabled: true,
+  // layout.compute_text_layout's title_y at the 12x16 unit scale, and the two
+  // §3.5 facts that hang off it.
+  layout: { title_y: 0.14, at_top: false }, above_title_enabled: true,
   font_error: null,
   distance_caption: "Whole metro area — Tokyo, Mumbai", fetch_radius: 8000,
   needs_fetch: true, loading: false, loaded: null, stale: null,
@@ -395,7 +419,27 @@ function resolveSize() {
   server.width_px = width;
   server.height_px = height;
   server.dpi = dpi;
+  // The drag's snap radius is measured in poster-width units, so this is not a
+  // decoration: it is what makes 15% mean the same thing on A3 and on HD.
+  server.aspect = width / height;
 }
+
+// resolve_settings' two logo-facing outputs. compute_logo_box anchors
+// above-title to the text layout's title_y, which only exists while the title
+// block is at the bottom -- §3.5's whole disabled state hangs off this.
+function resolveText() {
+  const position = server.settings.text_position ?? "bottom";
+  server.above_title_enabled = position === "bottom";
+  server.layout = position === "none"
+    ? null : { title_y: 0.14, at_top: position === "top" };
+}
+
+// What POST /api/logo answers. The scenario swaps the verdict in to exercise
+// §4.5's recoverable branch without inventing a second endpoint.
+const LOGO = { filename: "<img src=x onerror=alert(1)>.png", width: 200, height: 100,
+               format: "PNG" };
+let logoVerdict = null;
+let logoNotices = [];
 
 const calls = [];
 globalThis.fetch = async (url, options) => {
@@ -406,10 +450,21 @@ globalThis.fetch = async (url, options) => {
     // draft here, because the real one normalises rather than invents.
     Object.assign(server.settings, JSON.parse(options.body));
     resolveSize();
+    resolveText();
     return { ok: true, status: 200, json: async () => structuredClone(server) };
   }
   if (url === "/api/preview") {
     return { ok: true, status: 200, blob: async () => ({}) };
+  }
+  if (url === "/api/logo") {
+    if (options?.method === "DELETE") {
+      return { ok: true, status: 200, json: async () => ({ logo: null }) };
+    }
+    if (logoVerdict) {
+      return { ok: false, status: 400, json: async () => logoVerdict };
+    }
+    return { ok: true, status: 200,
+             json: async () => ({ logo: { ...LOGO }, notices: logoNotices }) };
   }
   return { ok: true, status: 202, json: async () => ({ kind: "started" }) };
 };
@@ -912,6 +967,200 @@ try {
   check(server.settings.font_family === "Inter", "the font never reached the server");
   check(textOf("font-state") === "",
         `a family that already drew announced itself again: ${textOf("font-state")}`);
+
+  /* --- §2.5 logo: nothing until there is one ------------------------------ */
+
+  check(id("logo-dropzone") !== null, "the Logo group did not mount");
+  check(id("logo-controls").hidden === true,
+        "the logo controls existed before a logo did");
+  check(id("poster-logo").hidden === true, "the drag handle existed before a logo did");
+
+  // The stage is the discoverable drop target, and the browser hands over a
+  // File the panel never parses -- it goes straight back out as multipart.
+  const png = { name: "logo.png", type: "image/png" };
+  fire(id("stage"), "drop", { dataTransfer: { files: [png] } });
+  await settle();
+  check(calls.includes("POST /api/logo"), "dropping on the stage uploaded nothing");
+  check(id("logo-controls").hidden === false, "the logo controls never appeared");
+  // The server keeps the angle brackets on purpose (ui.logo strips path
+  // separators and control characters, nothing else), so this is the assertion
+  // that the name went through textContent. The harness throws on innerHTML,
+  // which is the other half.
+  check(id("logo-name").textContent === "<img src=x onerror=alert(1)>.png",
+        `logo name: ${JSON.stringify(id("logo-name").textContent)}`);
+
+  const anchors = document.querySelectorAll("#logo-anchors [data-anchor]");
+  check(anchors.length === 6, `anchor radios: ${anchors.length}`);
+  check(id("logo-anchors").getAttribute("role") === "radiogroup",
+        "the anchor picker is not a radiogroup");
+  const anchorAt = (position) =>
+    anchors.find((node) => node.dataset.anchor === position);
+  check(anchorAt("above-title").getAttribute("aria-checked") === "true",
+        "the default anchor was never checked");
+  check(anchorAt("above-title").getAttribute("tabindex") === "0",
+        "the anchor group has no tab stop");
+  check(id("logo-size").value === "12" && id("logo-opacity").value === "100",
+        `sliders opened at ${id("logo-size").value} / ${id("logo-opacity").value}`);
+  check(textOf("logo-size-value") === "12% of poster",
+        `size readout: ${textOf("logo-size-value")}`);
+
+  /* --- the handle sits where compute_logo_box would draw it --------------- */
+
+  // The stub reports one 400x600 box for the frame and the image inside it, and
+  // the poster is A3: w_frac .12, h_frac .12 * (100/200) * (3508/4961).
+  const px = (value) => Number.parseFloat(value);
+  const near = (value, want, what) =>
+    check(Math.abs(px(value) - want) < 0.5, `${what}: ${value}, wanted ${want}`);
+  const handle = id("poster-logo");
+  check(handle.hidden === false, "the drag handle never appeared with a logo");
+  near(handle.style.left, 176, "handle left at above-title");        // .44 * 400
+  near(handle.style.top, 469.54, "handle top at above-title");
+  near(handle.style.width, 48, "handle width");                      // .12 * 400
+  near(handle.style.height, 25.46, "handle height");
+  check(handle.getAttribute("aria-label") === "Logo position: above title",
+        `handle name: ${handle.getAttribute("aria-label")}`);
+  near(id("anchor-targets").style.width, 400, "target overlay width");
+
+  /* --- drag: six true targets, the nearest one fills, release snaps ------- */
+
+  const targets = id("anchor-targets");
+  check(targets.hidden === true, "the anchor targets were up before the drag");
+  fire(handle, "pointerdown", { clientX: 220, clientY: 280 });
+  check(targets.hidden === false, "pointer-down never revealed the anchor targets");
+  check(targets.querySelectorAll("circle").length === 6,
+        `anchor targets: ${targets.querySelectorAll("circle").length}`);
+  check(px(handle.style.opacity) === 0.7, `drag opacity: ${handle.style.opacity}`);
+
+  // Poster fraction (.10, .06): a hair off bottom-left's true centre, which is
+  // (.09, .0512). clientY counts down the page, figure fractions count up.
+  fire(handle, "pointermove", { clientX: 20 + 0.10 * 400, clientY: 10 + 0.94 * 600 });
+  const lit = targets.querySelectorAll(".anchor-target--on");
+  check(lit.length === 1, `highlighted targets: ${lit.length}`);
+  fire(handle, "pointerup", { clientX: 20 + 0.10 * 400, clientY: 10 + 0.94 * 600 });
+  await settle();
+  check(server.settings.logo_position === "bottom-left",
+        `drag landed on ${server.settings.logo_position}`);
+  check(targets.hidden === true, "the anchor targets outlived the drag");
+  near(handle.style.left, 12, "handle left after the snap");          // .03 * 400
+  check(anchorAt("bottom-left").getAttribute("aria-checked") === "true",
+        "the panel picker never followed the drag");
+
+  /* --- dropped in open water: back where it started ----------------------- */
+
+  fire(handle, "pointerdown", { clientX: 40, clientY: 570 });
+  // The middle of the poster is more than 15% of its width from every anchor.
+  fire(handle, "pointermove", { clientX: 220, clientY: 280 });
+  check(targets.querySelectorAll(".anchor-target--on").length === 0,
+        "an anchor lit up with the pointer nowhere near it");
+  fire(handle, "pointerup", { clientX: 220, clientY: 280 });
+  await settle();
+  check(server.settings.logo_position === "bottom-left",
+        `a drop in open water moved the logo to ${server.settings.logo_position}`);
+  near(handle.style.left, 12, "handle left after an empty drop");
+
+  /* --- §7: the arrows do the same thing from the keyboard ----------------- */
+
+  fire(handle, "keydown", { key: "ArrowUp" });
+  await settle();
+  check(server.settings.logo_position === "above-title",
+        `ArrowUp from bottom-left reached ${server.settings.logo_position}`);
+  fire(handle, "keydown", { key: "ArrowLeft" });
+  await settle();
+  check(server.settings.logo_position === "bottom-left",
+        `ArrowLeft from above-title reached ${server.settings.logo_position}`);
+
+  // And the picker in the panel navigates the same way.
+  anchorAt("bottom-left").focus();
+  fire(anchorAt("bottom-left"), "keydown", { key: "ArrowRight" });
+  await settle();
+  check(server.settings.logo_position === "bottom-right",
+        `ArrowRight in the picker reached ${server.settings.logo_position}`);
+  check(document.activeElement === anchorAt("bottom-right"),
+        "the picker's arrow key left focus behind");
+  anchorAt("above-title").click();
+  await settle();
+  check(server.settings.logo_position === "above-title",
+        "clicking an anchor never reached the server");
+
+  /* --- §3.5: above-title needs the title block at the bottom -------------- */
+
+  positions[1].click();                                    // Title block -> Top
+  await settle();
+  check(anchorAt("above-title").disabled === true,
+        "above-title stayed live with the title block at the top");
+  check(anchorAt("above-title").title === "Available when the title block is at the bottom.",
+        `disabled anchor tooltip: ${anchorAt("above-title").title}`);
+  check(id("logo-anchor-note").hidden === false, "the moved-anchor note never appeared");
+  check(id("logo-anchor-note").textContent.startsWith("Moved to bottom left"),
+        `moved note: ${id("logo-anchor-note").textContent}`);
+  // The poster really does draw it at session.FALLBACK_ANCHOR, so the handle has
+  // to be there rather than at the anchor the setting still names.
+  near(handle.style.left, 12, "handle left after the substitution");
+  near(handle.style.top, 556.54, "handle top after the substitution");
+  check(targets.querySelectorAll("circle").length === 5,
+        `targets with above-title unavailable: ${targets.querySelectorAll("circle").length}`);
+  check(anchorAt("bottom-left").getAttribute("tabindex") === "0",
+        "the tab stop was left on the anchor that cannot be pressed");
+
+  id("undo-anchor").click();
+  await settle();
+  check(server.settings.text_position === "bottom"
+        && server.settings.logo_position === "above-title",
+        "Undo did not put the title block back under the logo");
+  check(id("logo-anchor-note").hidden === true, "the moved note outlived the move");
+  check(anchorAt("above-title").disabled === false, "above-title never came back");
+
+  /* --- the two slider pairs ---------------------------------------------- */
+
+  id("logo-size").value = "30";
+  fire(id("logo-size"), "input");
+  await settle();
+  check(server.settings.logo_size === 0.3, `logo size reached ${server.settings.logo_size}`);
+  check(id("logo-size-number").value === "30",
+        `the number field did not follow the slider: ${id("logo-size-number").value}`);
+  check(textOf("logo-size-value") === "30% of poster",
+        `size readout: ${textOf("logo-size-value")}`);
+  near(handle.style.width, 120, "handle width after the size change");   // .30 * 400
+
+  // §4.7: the number field is the control of record, and it hard-caps.
+  id("logo-size-number").value = "90";
+  fire(id("logo-size-number"), "change");
+  await settle();
+  check(server.settings.logo_size === 0.4, `the size cap let ${server.settings.logo_size} past`);
+  id("logo-opacity").value = "40";
+  fire(id("logo-opacity"), "input");
+  await settle();
+  check(server.settings.logo_opacity === 0.4,
+        `logo opacity reached ${server.settings.logo_opacity}`);
+  check(textOf("logo-opacity-value") === "40%", `opacity readout: ${textOf("logo-opacity-value")}`);
+
+  /* --- §4.5: the one recoverable verdict ---------------------------------- */
+
+  logoVerdict = { field: "logo", kind: "huge", recoverable: true,
+                  title: "That's a very large image.",
+                  body: "It'll work, but it'll slow every re-render." };
+  fire(id("logo-dropzone"), "drop", { dataTransfer: { files: [png] } });
+  await settle();
+  check(id("logo-error").hidden === false, "the oversized-image verdict showed nowhere");
+  check(id("logo-error").textContent.includes("very large image"),
+        `logo error: ${id("logo-error").textContent}`);
+  check(id("use-anyway") !== null && id("choose-another") !== null,
+        "the recoverable verdict offered no way out");
+  logoVerdict = null;
+  logoNotices = [{ title: "", body: "JPEGs have no transparency." }];
+  id("use-anyway").click();
+  await settle();
+  check(id("logo-error").hidden === true, "the verdict outlived the retry");
+  check(textOf("logo-notice") === "JPEGs have no transparency.",
+        `logo notice: ${textOf("logo-notice")}`);
+
+  /* --- removing it takes the four controls with it ------------------------ */
+
+  id("logo-remove").click();
+  await settle();
+  check(calls.includes("DELETE /api/logo"), "Remove never reached the server");
+  check(id("logo-controls").hidden === true, "the controls outlived the logo");
+  check(handle.hidden === true, "the drag handle outlived the logo");
 
   console.log("requests:", calls.join(", "));
 } catch (error) {

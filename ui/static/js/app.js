@@ -1,6 +1,8 @@
 import { api } from "./api.js";
 import { createStore, DEFAULTS, debounce } from "./store.js";
 import { thousands } from "./format.js";
+import { mountLogoDrag } from "./logo-drag.js";
+import { mountLogo } from "./panel-logo.js";
 import { mountMapData } from "./panel-mapdata.js";
 import { mountSize } from "./panel-size.js";
 import { mountText } from "./panel-text.js";
@@ -386,6 +388,10 @@ async function boot() {
   mountSize(el("group-size"));
   mountTheme(el("group-theme"));
   mountText(el("group-text"));
+  mountLogo(el("group-logo"));
+  // The preview's half of §2.5, mounted with the panel rather than with the
+  // stage: they are two views of one decision and neither is the other's owner.
+  mountLogoDrag(el("poster-frame"));
 
   store.patchView({ booted: true });
   try {

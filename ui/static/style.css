@@ -755,6 +755,64 @@ details .help { margin-top: var(--space-2); }
 #disclosure-labels .field-label { display: block; margin: var(--space-3) 0 var(--space-1); }
 #disclosure-labels[data-disabled] > summary { color: var(--text-faint); }
 
+/* §2.5 -- logo. A dashed zone and nothing else until there is a logo; the four
+   controls below it are revealed by panel-logo.js when one lands. */
+#logo-dropzone { display: grid; place-items: center; gap: var(--space-1);
+                 padding: var(--space-6); border: 1px dashed var(--line-strong);
+                 border-radius: var(--radius-card); text-align: center; }
+/* Inline in a sentence, so it is styled as the word it is rather than as a
+   second button competing with Replace and Remove below it. */
+#logo-browse { height: auto; padding: 0; border: 0; background: none;
+               text-decoration: underline; }
+#logo-error { margin-top: var(--space-3); }
+#logo-error > button { margin: var(--space-2) var(--space-2) 0 0; }
+
+#logo-controls { margin-top: var(--space-4); }
+#logo-chip { display: flex; align-items: center; gap: var(--space-2);
+             margin-bottom: var(--space-3); }
+/* A filename is up to 120 characters and the panel is 340 px wide. */
+#logo-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
+             text-overflow: ellipsis; }
+#logo-notice { margin-bottom: var(--space-3); }
+
+/* aspect-ratio is a fallback only -- panel-logo.js overwrites it from the
+   resolved poster dimensions on every settings response. */
+#logo-anchors { position: relative; display: grid; aspect-ratio: 3 / 4;
+                grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr);
+                border: 1px solid var(--line); border-radius: var(--radius-control); }
+#logo-anchors [data-anchor] { width: 12px; height: 12px; border-radius: 50%;
+                              justify-self: center; align-self: center; padding: 0; }
+#logo-anchors [data-anchor="top-left"] { grid-area: 1 / 1; }
+#logo-anchors [data-anchor="top-center"] { grid-area: 1 / 2; }
+#logo-anchors [data-anchor="top-right"] { grid-area: 1 / 3; }
+#logo-anchors [data-anchor="above-title"] { grid-area: 3 / 2; }
+#logo-anchors [data-anchor="bottom-left"] { grid-area: 4 / 1; }
+#logo-anchors [data-anchor="bottom-right"] { grid-area: 4 / 3; }
+#logo-anchors [aria-checked="true"] { background: var(--accent);
+                                      border-color: var(--accent); }
+
+#logo-anchor-note { margin-top: var(--space-2); }
+#logo-anchor-note > button { margin-left: var(--space-2); }
+
+#logo-size, #logo-opacity { width: 100%; margin: 0; accent-color: var(--accent); }
+#logo-size-number, #logo-opacity-number { margin-top: var(--space-2); }
+
+/* §3.5 -- the same decision on the preview. */
+#poster-logo { position: absolute; cursor: move; touch-action: none;
+               outline: 1px solid transparent;
+               transition: outline-color var(--motion-control); }
+#poster-logo:hover { outline-color: var(--focus); }
+/* Restated rather than left to the hover rule: §7's ring is 2 px at 2 px
+   offset, and an id selector would otherwise hold it at the 1 px hover hint. */
+#poster-logo:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Placed and sized by logo-drag.js against the poster image, which is not
+   necessarily the frame. pointer-events off, so an overlay the size of the
+   whole poster never swallows a click meant for the stage. */
+#anchor-targets { position: absolute; pointer-events: none; }
+.anchor-target { fill: none; stroke: var(--focus); stroke-dasharray: 2 2;
+                 stroke-width: .6; }
+.anchor-target--on { fill: var(--focus); fill-opacity: .2; }
+
 /* §1.3 responsive */
 #panel-toggle { display: none; }
 
