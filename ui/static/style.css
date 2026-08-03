@@ -813,6 +813,88 @@ details .help { margin-top: var(--space-2); }
                  stroke-width: .6; }
 .anchor-target--on { fill: var(--focus); fill-opacity: .2; }
 
+/* §7 -- the ? popover. Three shortcuts do not earn a modal, so this is a
+   disclosure hung off the top bar: a hairline, 8 px of radius, and no shadow,
+   because §6.3 allows exactly one in this app and the poster has it. */
+#help { position: relative; }
+
+/* The ? is a <summary> rather than a <button> so that its <details> can be the
+   popover, which means the button's own shape has to be restated here. */
+#help > summary {
+  height: var(--button-height);
+  margin-top: 0;
+  font-size: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  transition: background var(--motion-control), border-color var(--motion-control);
+}
+
+/* The disclosure glyph belongs on "+ Set coordinates manually", not on a
+   control whose whole label is already a glyph. */
+#help > summary::before { content: none; }
+#help[open] > summary { margin-bottom: 0; }
+
+#help-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-2));
+  z-index: 30;
+  display: grid;
+  gap: var(--space-2);
+  width: max-content;
+  max-width: 320px;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+/* §2.6 -- the export bar. One row: what the file will be, what size it will be,
+   and the one action. Nothing in it stretches except the gap before the button,
+   so the primary action is always in the same corner. */
+#exportbar > * { flex: 0 0 auto; }
+#exportbar .spacer { flex: 1; }
+#format-select { width: auto; }
+/* button.primary is full-width in the panel, where it is the only thing in its
+   row; here it is one of six. */
+#export-button { width: auto; padding: 0 var(--space-4); }
+#export-reason, #vector-advisory { max-width: 40ch; }
+
+#export-result {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--size-help);
+}
+
+/* Because the server is local the file already exists on disk, so DONE offers
+   both Show in folder and Download -- and the link is text, not a blue word
+   from 1996. */
+#export-result a { color: var(--text); }
+#export-result .error-text { border-left: 0; padding-left: 0; }
+
+/* §2.7 -- Advanced. Rare *and* independent of every group above it, so it is
+   folded away and stays that way until somebody opens it. */
+#advanced > summary { margin-top: 0; }
+#advanced[open] > summary { margin-bottom: var(--group-label-gap); }
+/* §6.3's rhythm for the rows inside: 4 px from a label to its control, 16 px
+   from a control to the next label. */
+#advanced .field-label { display: block; margin: var(--space-4) 0 var(--space-1); }
+#advanced .field-label:first-of-type { margin-top: 0; }
+#advanced > .help:last-child { margin-top: var(--space-4); }
+
+.pixel-pair { display: flex; align-items: center; gap: var(--space-2); }
+.pixel-pair .times { color: var(--text-faint); }
+#adv-orientation { margin-top: var(--space-1); }
+.cache-row { display: flex; align-items: center; gap: var(--space-2); }
+.cache-row > .num { flex: 1; }
+/* A path is long and has nowhere obvious to break; it may wrap rather than
+   widen the panel or vanish off its edge. */
+#output-folder { overflow-wrap: anywhere; }
+#reveal-folder, #cache-error { margin-top: var(--space-2); }
+
 /* §1.3 responsive */
 #panel-toggle { display: none; }
 

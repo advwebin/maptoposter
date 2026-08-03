@@ -103,9 +103,13 @@ class Element {
     return on;
   }
 
+  // Faithful about null on purpose. A browser stringifies whatever is not a
+  // node, so `replaceChildren(a, null, b)` puts the word "null" on screen --
+  // and a stub that quietly skipped it hid exactly that from §3.2's cancel
+  // toast for a whole task. Code that means to append nothing says so by
+  // filtering before it calls (dom.js's el() and every panel do).
   append(...items) {
     for (const item of items) {
-      if (item === null || item === undefined) continue;
       const node = item instanceof Element || item instanceof Text ? item : new Text(item);
       if (node instanceof Element) node.parentNode = this;
       this.children.push(node);
@@ -374,7 +378,7 @@ const BOOTSTRAP = {
   suggestions: [{ city: "Venice", country: "Italy", distance: 4000 },
                 { city: "Paris", country: "France", distance: 10000 }],
   recents: [{ city: "Lisbon", country: "Portugal" }],
-  cache_bytes: 0,
+  cache_bytes: 4096,
   posters_dir: "/tmp/posters",
   defaults: { city: "", country: "", theme: "terracotta", preset: "a3" },
 };
@@ -392,6 +396,8 @@ const server = {
   font_error: null,
   distance_caption: "Whole metro area — Tokyo, Mumbai", fetch_radius: 8000,
   needs_fetch: true, loading: false, loaded: null, stale: null,
+  // §2.5: the session owns the upload, so a reloaded page learns about it here.
+  logo: null, logo_notices: [],
 };
 
 // A stand-in for ui.settings.resolve_settings, small enough to read and honest
@@ -437,12 +443,24 @@ function resolveText() {
     ? null : { title_y: 0.14, at_top: position === "top" };
 }
 
+// ui.settings.Resolved.dpi_enabled. A vector format has no DPI to set, and both
+// DPI rows (§2.2's custom panel and §2.7's Advanced) go dead on this one flag.
+function resolveFormat() {
+  server.dpi_enabled = (server.settings.format ?? "png") === "png";
+}
+
 // What POST /api/logo answers. The scenario swaps the verdict in to exercise
 // §4.5's recoverable branch without inventing a second endpoint.
 const LOGO = { filename: "<img src=x onerror=alert(1)>.png", width: 200, height: 100,
                format: "PNG" };
 let logoVerdict = null;
 let logoNotices = [];
+
+// §3.7's export. The gate is what makes the RENDERING state observable at all:
+// a full-resolution export takes a minute in the real app and no time here.
+let exportGate = null;
+let exportVerdict = null;
+let exports = 0;
 
 const calls = [];
 globalThis.fetch = async (url, options) => {
@@ -454,6 +472,7 @@ globalThis.fetch = async (url, options) => {
     Object.assign(server.settings, JSON.parse(options.body));
     resolveSize();
     resolveText();
+    resolveFormat();
     return { ok: true, status: 200, json: async () => structuredClone(server) };
   }
   if (url === "/api/preview") {
@@ -461,13 +480,43 @@ globalThis.fetch = async (url, options) => {
   }
   if (url === "/api/logo") {
     if (options?.method === "DELETE") {
+      server.logo = null;
+      server.logo_notices = [];
       return { ok: true, status: 200, json: async () => ({ logo: null }) };
     }
     if (logoVerdict) {
       return { ok: false, status: 400, json: async () => logoVerdict };
     }
+    // The session is what outlives the tab, so the echo carries it from here on.
+    server.logo = { ...LOGO };
+    server.logo_notices = logoNotices;
     return { ok: true, status: 200,
              json: async () => ({ logo: { ...LOGO }, notices: logoNotices }) };
+  }
+  if (url === "/api/export") {
+    if (exportGate) await exportGate;
+    if (exportVerdict) {
+      return { ok: false, status: exportVerdict.status,
+               json: async () => exportVerdict.payload };
+    }
+    exports += 1;
+    const filename = `venice_terracotta_2026010${exports}_120000`
+      + `.${server.settings.format}`;
+    return { ok: true, status: 200,
+             json: async () => ({ filename, path: `/tmp/posters/${filename}`,
+                                  bytes: 2481011, format: server.settings.format,
+                                  export_id: exports }) };
+  }
+  if (url === "/api/reveal") return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  if (url === "/api/cache/clear") {
+    // ui.session.forget_loaded: the download this map came from is what was
+    // just deleted, so the session stops claiming the city is loaded.
+    server.loaded = null;
+    server.needs_fetch = true;
+    server.stale = null;
+    return { ok: true, status: 200,
+             json: async () => ({ removed: 3, freed_bytes: 4096, cache_bytes: 0,
+                                  server: structuredClone(server) }) };
   }
   return { ok: true, status: 202, json: async () => ({ kind: "started" }) };
 };
@@ -495,6 +544,20 @@ try {
   check(textOf("context-line") === "No city yet · Terracotta · A3",
         `context line: ${JSON.stringify(textOf("context-line"))}`);
   check(sse !== null, "boot never opened the event stream");
+
+  /* --- §2.6 the export bar, before there is anything to export ----------- */
+
+  check(id("export-button") !== null && id("format-select") !== null,
+        "the export bar did not mount");
+  check(id("export-button").disabled === true,
+        "Export was pressable with no city loaded");
+  check(id("export-button").title === "Load a city first.",
+        `export tooltip with no city: ${id("export-button").title}`);
+  // §4.7: a disabled control carries its reason as words, not only as a title.
+  check(textOf("export-reason") === "Load a city first.",
+        `export reason: ${JSON.stringify(textOf("export-reason"))}`);
+  check(textOf("export-dims") === "A3 · 3,508 × 4,961 px · 300 DPI",
+        `export dims: ${JSON.stringify(textOf("export-dims"))}`);
 
   /* --- the Map data card ------------------------------------------------- */
 
@@ -673,6 +736,11 @@ try {
   check(progress.hidden === true, "Cancel left the progress list up");
   check(id("partial-notice").textContent.includes("Stopped waiting."),
         `cancel toast: ${id("partial-notice").textContent}`);
+  // showNotice is called here without an action, and replaceChildren stringifies
+  // whatever is not a node -- so an unfiltered `null` argument reaches the stage
+  // as the word "null", between the sentence and the Dismiss button.
+  check(!id("partial-notice").textContent.includes("null"),
+        `the cancel toast rendered a literal null: ${id("partial-notice").textContent}`);
   check(id("city").disabled === true,
         "Cancel re-enabled the card while the job still held the slot");
   const previews = previewCount();
@@ -1208,6 +1276,223 @@ try {
   check(calls.includes("DELETE /api/logo"), "Remove never reached the server");
   check(id("logo-controls").hidden === true, "the controls outlived the logo");
   check(handle.hidden === true, "the drag handle outlived the logo");
+
+  /* --- §2.5 on a reload: the echo restores a logo this page never uploaded */
+
+  // The session outlives the tab, so a page that boots into one with a logo in
+  // it has the logo on the poster and no File to draw the chip from. Exactly
+  // this state: view.logo empty, the settings echo carrying one.
+  server.logo = { ...LOGO };
+  server.logo_notices = [{ title: "", body: "JPEGs have no transparency." }];
+  preset("a3").click();                                  // any settings round trip
+  await settle();
+  check(id("logo-controls").hidden === false,
+        "a logo already in the session left the panel showing an empty drop zone");
+  check(id("logo-name").textContent === LOGO.filename,
+        `restored logo name: ${JSON.stringify(id("logo-name").textContent)}`);
+  check(id("logo-thumb").src === "/api/logo",
+        `the restored thumbnail came from ${id("logo-thumb").src}`);
+  check(textOf("logo-notice") === "JPEGs have no transparency.",
+        `restored logo notice: ${JSON.stringify(textOf("logo-notice"))}`);
+  check(handle.hidden === false, "the drag handle never came back with the logo");
+  id("logo-remove").click();
+  await settle();
+  check(id("logo-controls").hidden === true, "Remove did not clear the restored logo");
+
+  /* --- §2.6 / §3.7 the export bar's three states -------------------------- */
+
+  const exportButton = id("export-button");
+  const formatSelect = id("format-select");
+  check(formatSelect.children.length === 3,
+        `format options: ${formatSelect.children.length}`);
+  check(formatSelect.children[1].textContent === "SVG · Vector",
+        `format option: ${formatSelect.children[1].textContent}`);
+  check(exportButton.disabled === false, "Export stayed disabled with a city loaded");
+  check(exportButton.title
+        === "Renders fresh at full size — the preview is just a preview. ⌘↵",
+        `export tooltip: ${exportButton.title}`);
+  check(id("export-reason").hidden === true,
+        "an enabled Export still carried a disabled reason");
+
+  let releaseExport;
+  exportGate = new Promise((resolve) => { releaseExport = resolve; });
+  exportButton.click();
+  await settle(300);
+  check(exportButton.disabled === true,
+        "a second export could be started while the first was running");
+  check(id("export-progress").hidden === false, "the RENDERING state never appeared");
+  check(textOf("export-progress")
+        === "Rendering 3,508 × 4,961 px at 300 DPI… 00:00",
+        `export progress: ${JSON.stringify(textOf("export-progress"))}`);
+  releaseExport();
+  exportGate = null;
+  await settle();
+  check(id("export-progress").hidden === true, "the RENDERING line outlived the export");
+  check(id("export-result").hidden === false, "the DONE state never appeared");
+  check(id("export-result").textContent.includes("venice_terracotta_20260101_120000.png"),
+        `export result: ${id("export-result").textContent}`);
+  check(id("export-result").textContent.includes("2.4 MB"),
+        `export size: ${id("export-result").textContent}`);
+  check(id("show-in-folder") !== null && id("export-again") !== null,
+        "the DONE state offered neither Show in folder nor Export again");
+  check(id("download-link").getAttribute("href")
+        === "/api/download/venice_terracotta_20260101_120000.png",
+        `download link: ${id("download-link").getAttribute("href")}`);
+  check(exportButton.disabled === false, "Export never came back after the export");
+
+  // The same result also arrives on the bus, because the server publishes it
+  // for anyone reconnecting. app.js dedupes it against view.lastExport and
+  // nothing in the export bar listens for it: one file, one row.
+  const doneRow = id("export-result").textContent;
+  sse.emit("done", { kind: "export", export_id: 1, bytes: 2481011, format: "png",
+                     filename: "venice_terracotta_20260101_120000.png" });
+  await settle();
+  check(id("export-result").textContent === doneRow,
+        `the bus copy of the export was rendered again: ${id("export-result").textContent}`);
+
+  // §7: ⌘↵ exports rather than loading.
+  const exportCalls = () => calls.filter((call) => call === "POST /api/export").length;
+  const before = exportCalls();
+  fire(document, "keydown", { key: "Enter", metaKey: true });
+  await settle();
+  check(exportCalls() === before + 1, "⌘↵ did not export");
+  check(id("export-result").textContent.includes("venice_terracotta_20260102_120000.png"),
+        `second export: ${id("export-result").textContent}`);
+
+  // §3.7: DONE collapses to a quiet one-liner on the next settings change.
+  preset("a4").click();
+  await settle();
+  check(textOf("export-result")
+        === "Last export: venice_terracotta_20260102_120000.png",
+        `collapsed row: ${JSON.stringify(textOf("export-result"))}`);
+  check(textOf("export-dims") === "A4 · 2,480 × 3,508 px · 300 DPI",
+        `export dims after A4: ${textOf("export-dims")}`);
+
+  // §2.6: a vector format over the advisory threshold says so, and the DPI rows
+  // go dead because a vector has no DPI to set.
+  formatSelect.value = "svg";
+  fire(formatSelect, "change");
+  await settle();
+  check(server.settings.format === "svg", "the format never reached the server");
+  check(id("vector-advisory").hidden === false, "the vector advisory never appeared");
+  check(textOf("vector-advisory")
+        .startsWith("Heads up — this city has 84,213 road segments."),
+        `vector advisory: ${textOf("vector-advisory")}`);
+  check(textOf("preview-caption") === "Preview shown as PNG · SVG exports as vector",
+        `preview caption: ${textOf("preview-caption")}`);
+  check(id("adv-dpi").disabled === true,
+        "the Advanced DPI row stayed live for a vector format");
+  check(id("adv-dpi-note").hidden === false, "the disabled DPI row carried no reason");
+  formatSelect.value = "png";
+  fire(formatSelect, "change");
+  await settle();
+  check(id("vector-advisory").hidden === true,
+        "the vector advisory outlived the vector format");
+  check(id("adv-dpi").disabled === false, "the DPI row never came back");
+
+  /* --- §2.7 Advanced ------------------------------------------------------ */
+
+  const advanced = id("advanced");
+  check(advanced.open === false, "Advanced auto-expanded");
+  advanced.open = true;
+  fire(advanced, "toggle");
+  check(localStorage.getItem("maptoposter:advanced") === "open",
+        "Advanced did not remember that it had been opened");
+
+  check(textOf("output-folder") === "/tmp/posters",
+        `output folder: ${textOf("output-folder")}`);
+  check(id("reveal-folder").disabled === false, "Open stayed disabled after an export");
+  id("reveal-folder").click();
+  await settle();
+  check(calls.includes("POST /api/reveal"), "Open revealed nothing");
+
+  // §7: a radiogroup, so the arrows move the selection and Tab leaves it.
+  const locks = document.querySelectorAll("#adv-orientation [role=radio]");
+  check(locks.length === 3, `orientation options: ${locks.length}`);
+  check(locks[1].getAttribute("aria-checked") === "true",
+        "the orientation lock lost the portrait the swap set");
+  check(locks[1].getAttribute("tabindex") === "0",
+        "the orientation group has no tab stop");
+  locks[1].focus();
+  fire(locks[1], "keydown", { key: "ArrowRight" });
+  await settle();
+  check(server.settings.orientation === "landscape",
+        `arrowing the orientation lock reached ${server.settings.orientation}`);
+  check(document.activeElement === locks[2],
+        "the orientation selection left focus behind");
+  locks[0].click();
+  await settle();
+  check(server.settings.orientation === null,
+        `Natural sent ${JSON.stringify(server.settings.orientation)}`);
+
+  check(id("adv-px-w").value === "2480" && id("adv-px-h").value === "3508",
+        `advanced pixels showed ${id("adv-px-w").value}x${id("adv-px-h").value}`);
+  id("adv-px-w").value = "1200";
+  fire(id("adv-px-w"), "input");
+  await settle();
+  // Both sides go with every commit: half a custom size resolves to a 1 px side
+  // and an error under a field nobody touched.
+  check(server.settings.pixels_w === 1200 && server.settings.pixels_h === 3508,
+        `advanced pixels sent ${server.settings.pixels_w}x${server.settings.pixels_h}`);
+  check(server.settings.preset === null, "the exact-pixel row left the preset in force");
+  check(textOf("resolved-dims") === "1,200 × 3,508 px · 300 DPI",
+        `resolved dims from Advanced: ${textOf("resolved-dims")}`);
+
+  // §2.7's cache row, and the Task 14 carry: the download this map came from is
+  // what was just deleted, so the session stops claiming the city is loaded and
+  // Load becomes pressable again rather than sitting on "already loaded".
+  check(textOf("cache-size") === "4.0 KB", `cache size: ${textOf("cache-size")}`);
+  check(id("clear-cache").title === "Downloaded map data, kept so cities you've "
+        + "loaded before open instantly.",
+        `cache tooltip: ${id("clear-cache").title}`);
+  id("clear-cache").click();
+  await settle();
+  check(calls.includes("POST /api/cache/clear"), "Clear cache never reached the server");
+  check(textOf("cache-size") === "0 B", `cache size after clearing: ${textOf("cache-size")}`);
+  check(load.disabled === false, "Clear cache left Load disabled with a cold cache");
+  check(load.textContent === "Load city", `load label after clearing: ${load.textContent}`);
+  check(id("stale-banner").hidden === true, "clearing the cache raised the stale banner");
+  check(id("mapdata-dot").hidden === true, "clearing the cache lit the dirty dot");
+  check(exportButton.disabled === true, "Export outlived the map it exports");
+  check(empty.hidden === false, "the empty state never came back after a cache clear");
+
+  /* --- §7 the ? popover and what Escape means ----------------------------- */
+
+  const popover = id("help-popover");
+  check(popover.children.length === 3, `help lines: ${popover.children.length}`);
+  check(popover.textContent.includes("⌘↵ / Ctrl+Enter — Export poster"),
+        `help popover: ${popover.textContent}`);
+  check(popover.textContent.includes("⌘L / Ctrl+L — Focus the city field"),
+        "the popover does not list ⌘L");
+  check(popover.textContent.includes("Esc — Close the drawer or dismiss a notice"),
+        "the popover does not list Esc");
+
+  id("help").open = true;
+  fire(document, "keydown", { key: "Escape" });
+  check(id("help").open === false, "Escape never closed the help popover");
+  check(document.activeElement === id("help-button"),
+        "closing the popover left focus inside it");
+
+  // Four owners, one key, one thing per press. The notices under test are the
+  // cancel toast and the throttled-fetch message, both still up from earlier.
+  check(id("partial-notice").hidden === false, "the notice under test is not up");
+  check(id("stage-message").hidden === false, "the stage message under test is not up");
+  // logo-drag.js owns Escape on the drag handle, and that keydown bubbles to
+  // document: leaving the overlay must not also dismiss a notice at the other
+  // end of the screen.
+  fire(handle, "keydown", { key: "Escape" });
+  check(id("partial-notice").hidden === false,
+        "Escape out of the logo overlay dismissed a notice nobody targeted");
+  id("panel").dataset.open = "true";
+  fire(document, "keydown", { key: "Escape" });
+  check(id("panel").dataset.open === "false", "Escape never closed the drawer");
+  check(document.activeElement === id("panel-toggle"),
+        "closing the drawer left focus inside it");
+  check(id("partial-notice").hidden === false,
+        "one Escape closed the drawer and dismissed a notice as well");
+  fire(document, "keydown", { key: "Escape" });
+  check(id("partial-notice").hidden === true, "Escape never dismissed the notice");
+  check(id("stage-message").hidden === true, "Escape never dismissed the stage message");
 
   console.log("requests:", calls.join(", "));
 } catch (error) {

@@ -21,7 +21,13 @@
                 aria-expanded="false">Settings</button>
         <button id="theme-toggle" type="button"
                 aria-label="Switch to dark interface">☾</button>
-        <button id="help-button" type="button" aria-label="Keyboard shortcuts">?</button>
+        <!-- §7: three shortcuts and no cheat-sheet modal, so the ? is a
+             disclosure rather than a dialog. shortcuts.js fills the panel. -->
+        <details id="help">
+          <summary id="help-button" aria-label="Keyboard shortcuts"
+                   title="Keyboard shortcuts">?</summary>
+          <div id="help-popover"></div>
+        </details>
       </header>
 
       <aside id="panel" aria-label="Poster settings">

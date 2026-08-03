@@ -207,6 +207,16 @@ export function mountLogo(root) {
     if (thumbUrl) thumb.src = thumbUrl;
   }
 
+  // The other source of thumbnail pixels: a session that already had a logo
+  // when this page loaded. There is no File to make an object URL from -- the
+  // upload happened in a tab that is gone -- so the bytes come back off the
+  // server (§2.5, the reload path).
+  function showStoredThumb() {
+    if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+    thumbUrl = null;
+    thumb.src = "/api/logo";
+  }
+
   async function upload(chosen, force = false) {
     let result;
     try {
@@ -336,6 +346,27 @@ export function mountLogo(root) {
                                      moved ? undo : null].filter(Boolean));
     }
   }
+
+  // §2.5 on a reload: the session outlives the tab, so the poster can arrive
+  // already carrying a logo this page never uploaded. Without this the four
+  // controls stay hidden behind an empty drop zone while the preview plainly
+  // shows the logo -- and "Remove" is unreachable for the thing on screen.
+  //
+  // An event listener rather than a store subscriber, because it writes: the
+  // notify contract forbids a subscriber patching the store.
+  document.addEventListener("studio:settings", (event) => {
+    const next = event.detail?.logo ?? null;
+    const current = store.get().view.logo ?? null;
+    const same = Boolean(next) === Boolean(current)
+      && (!next || (next.filename === current.filename
+                    && next.width === current.width
+                    && next.height === current.height));
+    if (same) return;
+    // Only the logos this page did not upload need their pixels fetching; an
+    // upload has already put the file's own object URL in the chip.
+    if (next) showStoredThumb();
+    store.patchView({ logo: next, logoNotices: event.detail?.logo_notices ?? [] });
+  });
 
   store.subscribe(render);
   render(store.get());

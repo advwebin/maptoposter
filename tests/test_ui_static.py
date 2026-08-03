@@ -35,9 +35,13 @@ def _source(name: str) -> str:
     columns, and `"Takes about 20 seconds the first time. " + "Cached after
     that."` is the same sentence as the spec's -- the assertion should not be
     the reason the source has to be laid out badly.
+
+    Template literals join the same way: §2.6's vector advisory interpolates a
+    formatted edge count into the middle of one of these sentences, so its first
+    half is a backtick string and its second half is not.
     """
     text = (STATIC / "js" / name).read_text(encoding="utf-8")
-    return re.sub(r'"\s*\+\s*"', "", text)
+    return re.sub(r'["`]\s*\+\s*["`]', "", text)
 
 
 def _code(text: str) -> str:
@@ -217,6 +221,45 @@ SPEC_COPY = {
         "Opacity",
         "% of poster",
     ),
+    "exportbar.js": (
+        "Export poster",
+        # §5's tooltip, and the sentence that removes an entire class of anxiety.
+        "Renders fresh at full size — the preview is just a preview. ⌘↵",
+        "Load a city first.",
+        "Fix the size first.",
+        "Show in folder",
+        "Download",
+        "Export again",
+        "in posters/",
+        "Last export: ",
+        "PNG",
+        "SVG",
+        "PDF",
+        "Image",
+        "Vector",
+    ),
+    "panel-advanced.js": (
+        "Advanced",
+        "Output DPI",
+        "Exact pixel size",
+        "Orientation lock",
+        "Natural",
+        "Portrait",
+        "Landscape",
+        "Output folder",
+        "Open",
+        "Cached map data",
+        "Clear cache",
+        "Downloaded map data, kept so cities you've loaded before open instantly.",
+        "Every poster credits © OpenStreetMap contributors. OpenStreetMap data "
+        "requires it.",
+    ),
+    "shortcuts.js": (
+        # §7's three shortcuts, which is the whole of the ? popover.
+        "⌘↵ / Ctrl+Enter — Export poster",
+        "⌘L / Ctrl+L — Focus the city field",
+        "Esc — Close the drawer or dismiss a notice",
+    ),
 }
 
 
@@ -249,6 +292,38 @@ def test_the_moved_anchor_note_is_ui_copy_word_for_word():
     layout.LOGO_POSITIONS cannot express.
     """
     assert copy.LOGO_ANCHOR_MOVED["body"] in _source("panel-logo.js")
+
+
+def test_the_vector_advisory_is_ui_copy_word_for_word():
+    """
+    §2.6's advisory has no endpoint to come from: the edge count and the format
+    both reach the panel in the settings echo, and the sentence is drawn from
+    them in the browser. So it lives in two places, and this is what keeps them
+    one sentence.
+    """
+    assert copy.VECTOR_SIZE["body"].replace("{edges}", "${thousands(edges)}") \
+        in _source("exportbar.js")
+
+
+def test_the_dpi_reason_has_one_home():
+    """
+    §2.2's custom panel and §2.7's Advanced group show the same §5 sentence for
+    the same reason, and two copies of it are two chances for one to drift.
+    """
+    assert "DPI_VECTOR_REASON" in _source("panel-advanced.js")
+    assert "Vector formats don't use DPI" not in _code(_source("panel-advanced.js"))
+
+
+def test_the_city_shortcut_is_bound_exactly_once():
+    """
+    §7's ⌘L belongs to the field it names, so panel-mapdata.js binds it. A second
+    binding in shortcuts.js would preventDefault twice and focus a field that
+    already has focus -- and would be the file that does not own the input.
+    """
+    binders = [module.name for module in MODULES
+               if re.search(r'toLowerCase\(\)\s*===\s*"l"', _code(
+                   module.read_text(encoding="utf-8")))]
+    assert binders == ["panel-mapdata.js"]
 
 
 @pytest.mark.parametrize("message", [copy.PARTIAL_LAYERS, copy.LARGE_AREA],

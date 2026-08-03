@@ -32,7 +32,11 @@ const SIZE_FIELDS = ["pixels_w", "pixels_h", "width_in", "height_in", "dpi"];
 const SWAP_TOOLTIP = "Swap width and height";
 const APPROX_NOTE = "Approximate — inch sizes are trimmed to the artwork, so the "
   + "final file is usually a few pixels off. Use pixel sizes if you need an exact number.";
-const DPI_VECTOR_REASON = "Vector formats don't use DPI — they scale to any size.";
+// Exported because §2.7's Advanced group has the same DPI row for the same
+// reason, and two copies of a §5 sentence are two chances for one of them to
+// drift out of the spec.
+export const DPI_VECTOR_REASON = "Vector formats don't use DPI — they scale to "
+  + "any size.";
 
 // §4.7 wants a reason on every disabled control and §5 has none for this one:
 // the swap is disabled exactly when it would change nothing.

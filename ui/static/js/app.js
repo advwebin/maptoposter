@@ -1,12 +1,15 @@
 import { api } from "./api.js";
 import { createStore, DEFAULTS, debounce } from "./store.js";
 import { thousands } from "./format.js";
+import { mountExportBar } from "./exportbar.js";
 import { mountLogoDrag } from "./logo-drag.js";
+import { mountAdvanced } from "./panel-advanced.js";
 import { mountLogo } from "./panel-logo.js";
 import { mountMapData } from "./panel-mapdata.js";
 import { mountSize } from "./panel-size.js";
 import { mountText } from "./panel-text.js";
 import { mountTheme } from "./panel-theme.js";
+import { mountShortcuts } from "./shortcuts.js";
 import { mountStage } from "./stage.js";
 
 export const store = createStore();
@@ -175,20 +178,17 @@ export const requestPreview = debounce(runPreview, PREVIEW_DEBOUNCE_MS);
 let settingsSeq = 0;
 let hydrated = false;
 
-export async function pushSettings() {
-  const seq = ++settingsSeq;
-  let server;
-  try {
-    server = await api.settings(store.get().settings);
-  } catch (error) {
-    if (seq === settingsSeq) emit("studio:error", errorPayload(error));
-    throw error;
-  }
-  // Two POSTs from one debounced panel really do land on two threadpool
-  // threads, and the older one can answer last. Adopting its echo would put
-  // back the value the user has already replaced.
-  if (seq !== settingsSeq) return server;
-
+// Adopt a settings response as the truth, wherever it came from.
+//
+// Two endpoints answer with one: POST /api/settings, and POST /api/cache/clear
+// -- which retires the session's loaded map and so changes needs_fetch, the
+// stale banner and the Load button along with it. Both are the server's verdict
+// on the same state, so both land here rather than one of them teaching a panel
+// to work the consequences out for itself (§9.2).
+export function adoptSettings(server) {
+  // Any settings POST still in flight is now older news than this, and adopting
+  // its echo afterwards would put the retired state back.
+  settingsSeq += 1;
   const view = store.get().view;
   store.set({
     server,
@@ -209,6 +209,22 @@ export async function pushSettings() {
   emit("studio:settings", server);
   requestPreview();
   return server;
+}
+
+export async function pushSettings() {
+  const seq = ++settingsSeq;
+  let server;
+  try {
+    server = await api.settings(store.get().settings);
+  } catch (error) {
+    if (seq === settingsSeq) emit("studio:error", errorPayload(error));
+    throw error;
+  }
+  // Two POSTs from one debounced panel really do land on two threadpool
+  // threads, and the older one can answer last. Adopting its echo would put
+  // back the value the user has already replaced.
+  if (seq !== settingsSeq) return server;
+  return adoptSettings(server);
 }
 
 /* ---------------------------------------------------------------- the jobs */
@@ -323,6 +339,17 @@ function setDrawer(open) {
   el("panel-toggle").setAttribute("aria-expanded", String(open));
 }
 
+// The Escape half of §1.3, called from shortcuts.js rather than bound here.
+// Escape does one of three things and only one, so a single listener has to
+// decide between them -- two handlers on the same key would close the drawer
+// *and* dismiss whatever notice was behind it. Answers whether it acted.
+export function closeDrawer() {
+  if (el("panel").dataset.open !== "true") return false;
+  setDrawer(false);
+  el("panel-toggle").focus();
+  return true;
+}
+
 function wireDrawer() {
   setDrawer(false);
   el("panel-toggle").addEventListener("click", () => {
@@ -330,12 +357,6 @@ function wireDrawer() {
   });
   el("stage").addEventListener("click", () => {
     if (el("panel").dataset.open === "true") setDrawer(false);
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && el("panel").dataset.open === "true") {
-      setDrawer(false);
-      el("panel-toggle").focus();
-    }
   });
 }
 
@@ -389,9 +410,13 @@ async function boot() {
   mountTheme(el("group-theme"));
   mountText(el("group-text"));
   mountLogo(el("group-logo"));
+  mountAdvanced(el("group-advanced"));
+  mountExportBar(el("exportbar"));
   // The preview's half of §2.5, mounted with the panel rather than with the
   // stage: they are two views of one decision and neither is the other's owner.
   mountLogoDrag(el("poster-frame"));
+  // Last, because its Escape defers to owners the mounts above install.
+  mountShortcuts();
 
   store.patchView({ booted: true });
   try {

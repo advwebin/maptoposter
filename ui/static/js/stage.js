@@ -67,6 +67,14 @@ const PREVIEW_CAPTION = "Preview · 96 DPI · not export resolution";
 let start = () => {};
 export function beginLoad(options) { start(options); }
 
+// §7's Escape, which is shortcuts.js's to hear and this file's to act on: the
+// notice and the message box are the stage's own state, and reaching in from
+// another module to set .hidden would be a second owner for it. Deliberately
+// not the progress list -- that one has Cancel, and a job in flight is not a
+// notice to be dismissed.
+let dismiss = () => {};
+export function dismissStageNotices() { dismiss(); }
+
 function placeName(settings, fallback) {
   const city = (settings.city || "").trim();
   const country = (settings.country || "").trim();
@@ -290,6 +298,11 @@ export function mountStage(root) {
                cancelledBody(placeName(store.get().settings, "this place")));
   }
 
+  dismiss = () => {
+    notice.hidden = true;
+    messageBox.hidden = true;
+  };
+
   start = ({ layers = false } = {}) => {
     if (store.get().view.loading) return;
     messageBox.hidden = true;
@@ -335,12 +348,16 @@ export function mountStage(root) {
   /* ---------------------------------------------------------- the notices */
 
   function showNotice(title, body, action) {
-    notice.replaceChildren(
+    // Filtered rather than passed through: replaceChildren stringifies whatever
+    // is not a node, so an absent action reaches the stage as the word "null"
+    // -- which is exactly what §3.2's cancel toast, the one caller with no
+    // action, used to put on screen.
+    notice.replaceChildren(...[
       message(title, body),
       action ?? null,
       el("button", { type: "button", textContent: "Dismiss",
                      onclick: () => { notice.hidden = true; } }),
-    );
+    ].filter(Boolean));
     notice.hidden = false;
   }
 
