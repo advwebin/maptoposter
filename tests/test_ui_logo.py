@@ -1,5 +1,6 @@
 """Logo validation and upload. Pure bytes in, pure verdicts out."""
 
+import glob
 import io
 import os
 import tempfile
@@ -147,10 +148,46 @@ def test_a_path_like_filename_is_shown_as_its_base_name(validate):
     assert upload.filename == "marque.png"
 
 
+def test_a_very_long_name_keeps_its_extension(validate):
+    """The cap is on how much name is shown, not on which file is accepted."""
+    upload, error = validate("x" * 121 + ".png", _png_bytes())
+    assert error is None
+    assert upload.filename.endswith(".png")
+    assert len(upload.filename) <= logo_module.MAX_NAME_CHARS
+
+
+def test_a_very_long_name_with_no_real_extension_is_still_wrong_type(validate):
+    upload, error = validate("x" * 200, _png_bytes())
+    assert upload is None and error["kind"] == "wrong_type"
+    assert len(error["body"]) < 200
+
+
 def test_a_control_character_never_reaches_the_message(validate):
     upload, error = validate("bad\r\nname\x00.svg", b"<svg/>")
     assert upload is None
     assert error["body"] == "`badname.svg` isn't supported yet."
+
+
+def test_jpeg_bytes_under_a_png_name_are_taken_as_jpeg(validate):
+    """The notice follows the decoder, not the extension: the pixels are opaque
+    either way, and the stored file is named after what it really is."""
+    upload, error = validate("mark.png", _jpeg_bytes())
+    assert error is None and upload.fmt == "JPEG"
+    assert upload.notices[0]["body"].startswith("JPEGs have no transparency")
+    assert upload.path.endswith(".jpg")
+
+
+def test_a_failed_write_leaves_nothing_behind(monkeypatch):
+    """A MemoryError mid-write must not leave the reserved name lying around."""
+    def boom(*args, **kwargs):
+        raise MemoryError("out of memory")
+
+    pattern = os.path.join(tempfile.gettempdir(), logo_module.TEMP_PREFIX + "*")
+    before = set(glob.glob(pattern))
+    monkeypatch.setattr(logo_module.os, "replace", boom)
+    with pytest.raises(MemoryError):
+        validate_logo("mark.png", _png_bytes())
+    assert set(glob.glob(pattern)) == before
 
 
 def test_discard_is_safe_to_call_twice(validate):
@@ -246,6 +283,67 @@ def test_replacing_a_logo_deletes_the_previous_temp_file():
     assert not os.path.exists(first)
     # Shutdown owns the last one: temp files must not outlive the process.
     assert not os.path.exists(second)
+
+
+def test_a_temp_file_the_server_cannot_write_answers_the_error_envelope(monkeypatch):
+    """A full disk is not a bad file: it still answers JSON, not a text 500."""
+    def boom(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(logo_module, "_store", boom)
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.png", _png_bytes(),
+                                               "image/png")})
+        assert get_session(app).logo is None
+    assert response.status_code == 500
+    assert response.json()["title"] == "Couldn't save the logo."
+    assert "No space left" in response.json()["body"]
+
+
+# -- cross-origin writes (§ not in the spec; found reviewing this endpoint) --
+
+
+def test_a_cross_site_write_is_refused():
+    """multipart/form-data is CORS-safelisted: any page on the web can POST here."""
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.png", _png_bytes(),
+                                               "image/png")},
+                               headers={"Sec-Fetch-Site": "cross-site"})
+    assert response.status_code == 403
+    assert response.json()["kind"] == "cross_origin"
+
+
+def test_the_guard_covers_every_write_endpoint():
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.delete("/api/logo",
+                             headers={"Sec-Fetch-Site": "same-site"}
+                             ).status_code == 403
+        assert client.post("/api/settings", json={},
+                           headers={"Sec-Fetch-Site": "cross-site"}
+                           ).status_code == 403
+
+
+def test_the_studio_page_itself_is_not_refused():
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        same = client.post("/api/logo",
+                           files={"file": ("mark.png", _png_bytes(), "image/png")},
+                           headers={"Sec-Fetch-Site": "same-origin"})
+        # Typing the URL in the address bar sends "none".
+        typed = client.get("/api/bootstrap", headers={"Sec-Fetch-Site": "none"})
+        # A read is left alone: the same-origin policy already stops the
+        # attacker's page reading the answer, and blocking it would break curl.
+        read = client.get("/api/bootstrap", headers={"Sec-Fetch-Site": "cross-site"})
+    assert (same.status_code, typed.status_code, read.status_code) == (200, 200, 200)
+
+
+def test_a_client_that_sends_no_fetch_metadata_is_allowed():
+    """curl, TestClient, and every other non-browser caller."""
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.post("/api/settings", json={}).status_code == 200
 
 
 def test_the_uploaded_logo_reaches_the_render_options():

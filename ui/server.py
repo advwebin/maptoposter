@@ -11,6 +11,7 @@ from fastapi import Body, FastAPI, File, Form, Response, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 
 from ui import copy
 from ui.catalog import bootstrap_payload
@@ -30,6 +31,50 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 # the 409 and the 500 as much as the image. A cached 409 would strand the panel
 # on "a newer render is coming" for a render that already finished.
 NO_STORE = {"Cache-Control": "no-store"}
+
+# Requests that change something, and the Sec-Fetch-Site values that may make
+# them. "same-origin" is the Studio page itself; "none" is the user typing the
+# URL or opening a bookmark.
+WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+OWN_ORIGINS = frozenset({"same-origin", "none"})
+
+
+class WriteGuard:
+    """
+    Refuse writes a browser made on some other site's behalf.
+
+    Pinning the Host header keeps other machines out; it does nothing about a
+    page on the public web posting to 127.0.0.1 through the user's own browser.
+    A multipart form post is CORS-safelisted, so there is no preflight to fail
+    and no consent to ask for: any open tab can upload a logo, retarget the
+    poster, or start an Overpass fetch on this server, and never see a byte of
+    the reply. Fetch metadata is the only thing that distinguishes those
+    requests, and every browser that can send a CORS-safelisted cross-site
+    request also sends it.
+
+    Reads are deliberately left alone. The same-origin policy already stops the
+    attacker's page reading the answer, and blocking them would break curl and
+    every other client that sends no fetch metadata at all -- which is also why
+    an absent header is allowed rather than refused.
+
+    Plain ASGI rather than BaseHTTPMiddleware: /api/events is a response that
+    never ends, and it should not be wrapped in an extra task per request for a
+    header check that costs a dict lookup.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope["method"] in WRITE_METHODS:
+            site = Headers(scope=scope).get("sec-fetch-site")
+            if site is not None and site not in OWN_ORIGINS:
+                refusal = JSONResponse({"kind": "cross_origin",
+                                        **copy.formatted(copy.CROSS_ORIGIN)},
+                                       status_code=403, headers=NO_STORE)
+                await refusal(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 @asynccontextmanager
@@ -58,6 +103,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="maptoposter Studio", docs_url=None, redoc_url=None,
                   lifespan=_lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+    app.add_middleware(WriteGuard)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/")
@@ -131,8 +177,19 @@ def create_app() -> FastAPI:
         with the same multipart body as the retry of the file itself.
         """
         session = get_session(app)
-        upload, error = validate_logo(file.filename or "logo", file.file.read(),
-                                      force=(force == "true"))
+        try:
+            upload, error = validate_logo(file.filename or "logo", file.file.read(),
+                                          force=(force == "true"))
+        except Exception as exc:
+            # The temp file could not be written -- a full disk, a read-only
+            # temp dir. Not a verdict on the user's file, but the panel has one
+            # way to show a failure and it is this envelope, not a text/plain
+            # 500 from the framework.
+            return JSONResponse({"field": "logo", "kind": "store",
+                                 "recoverable": False,
+                                 **copy.formatted(copy.LOGO_STORE_FAIL,
+                                                  detail=str(exc))},
+                                status_code=500)
         if error is not None:
             return JSONResponse(error, status_code=400)
         # Installed and described as one step, or a second upload landing

@@ -31,6 +31,9 @@ TEMP_PREFIX = "maptoposter_logo_"
 # is a display problem rather than an attack -- but both arrive by the same
 # route and both are cheaper to cut here than to defend against downstream.
 MAX_NAME_CHARS = 120
+# Longest allowed extension is ".jpeg"; anything past this is a dot in a long
+# name rather than a suffix, and is not worth keeping over actual name.
+MAX_SUFFIX_CHARS = 16
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -54,9 +57,19 @@ def display_name(filename: str) -> str:
     last component: a name must never read as a location. Both separators are
     stripped regardless of platform, because the browser sends whatever the
     user's OS gave it and the server may not be running the same one.
+
+    The length cap takes it out of the middle rather than the end, because
+    validate_logo reads the extension off this result: truncating the tail
+    would turn a 200-character PNG into a file with no suffix at all and
+    reject it as the wrong type.
     """
     name = _CONTROL.sub("", filename).replace("\\", "/").rsplit("/", 1)[-1].strip()
-    return name[:MAX_NAME_CHARS] or "logo"
+    if len(name) > MAX_NAME_CHARS:
+        stem, suffix = os.path.splitext(name)
+        if len(suffix) > MAX_SUFFIX_CHARS:
+            stem, suffix = name, ""
+        name = stem[:MAX_NAME_CHARS - len(suffix)] + suffix
+    return name or "logo"
 
 
 def _error(message: dict, *, kind: str, recoverable: bool = False, **values) -> dict:
@@ -70,7 +83,9 @@ def _probe(blob: bytes) -> tuple[int, int, str] | None:
 
     The size comes out of the header without decoding a pixel, which is what
     lets the very-large-image check answer before anything expensive happens --
-    a 50000x50000 PNG is a few hundred KB on the wire and 10 GB in memory.
+    a 12000x12000 PNG can be a few hundred KB on the wire and half a gigabyte
+    decoded. (Past 2 x Image.MAX_IMAGE_PIXELS -- 178,956,970 px, about 13,377
+    square -- Pillow refuses to open it at all, and that lands as "unreadable".)
     verify() invalidates the Image it is called on, so the accept path re-opens
     rather than reusing this one.
     """
@@ -122,10 +137,13 @@ def _store(blob: bytes, suffix: str) -> str:
                                0o600), "wb") as handle:
             handle.write(blob)
         os.replace(partial, final)
-    except OSError:
+    except BaseException:
         # Out of space or a read-only temp dir: neither is something the user's
         # file caused, so this is not turned into one of §4.5's verdicts --
         # "try exporting it again as a PNG" would send them to fix a fine file.
+        # BaseException rather than OSError because both names are already on
+        # disk by here: a MemoryError on a 20 MB write, or a KeyboardInterrupt,
+        # would otherwise leave the reserved file behind for good.
         _unlink(partial)
         _unlink(final)
         raise

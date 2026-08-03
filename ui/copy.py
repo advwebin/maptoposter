@@ -63,6 +63,19 @@ LOGO_HUGE = {
     "title": "That's a very large image.",
     "body": "It'll work, but it'll slow every re-render.",
 }
+# Not in §5: the spec has no wording for the server failing to write its own
+# temp file. A full disk or a read-only temp dir is not something the user's
+# file caused, so none of the three verdicts above fits -- "try exporting it
+# again as a PNG" would send them to fix a file that is fine. The body carries
+# the errno text, which is the only actionable thing there is to say.
+LOGO_STORE_FAIL = {"title": "Couldn't save the logo.", "body": "{detail}"}
+# Not in §5: nobody using Studio should ever see this. It is the answer to
+# another site's page posting into the Studio server through the user's
+# browser -- see ui.server.WriteGuard.
+CROSS_ORIGIN = {
+    "title": "Blocked a request from another site.",
+    "body": "Studio only accepts changes from its own page.",
+}
 JPEG_LOGO = {
     "title": "",
     "body": "JPEGs have no transparency — the logo will sit on a solid rectangle. "
