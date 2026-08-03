@@ -1,0 +1,393 @@
+"""Export, download confinement, reveal and cache clearing. Nothing here fetches."""
+
+import os
+import re
+import tempfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ui import catalog as catalog_module
+from ui import copy
+from ui import export as export_module
+from ui import session as session_module
+from ui.server import create_app
+from ui.session import get_session
+from ui.settings import DEFAULT_SETTINGS
+
+# TrustedHostMiddleware rejects TestClient's default "testserver" Host.
+BASE_URL = "http://127.0.0.1"
+
+# A 2x3 in poster at 50 DPI: a real render of the placeholder frame, small
+# enough that a dozen of them cost less than one preview at print resolution.
+VENICE = {**DEFAULT_SETTINGS, "city": "Venice", "country": "Italy",
+          "distance": 2000, "preset": None, "width_in": 2, "height_in": 3, "dpi": 50}
+
+CLI_SHAPE = re.compile(r"venice_terracotta_\d{8}_\d{6}\.png")
+
+
+@pytest.fixture
+def posters_dir(tmp_path, monkeypatch):
+    """
+    An output folder that is not the repo's, wired the way the server reads it.
+
+    POSTERS_DIR is looked up on every export rather than captured at import, so
+    patching the module attribute is all a test has to do -- and it is the only
+    way to keep a test suite that renders real posters out of the repo tree.
+    """
+    directory = tmp_path / "posters"
+    directory.mkdir()
+    monkeypatch.setattr(export_module, "POSTERS_DIR", directory)
+    return directory
+
+
+@pytest.fixture
+def cache_dirs(tmp_path, monkeypatch):
+    """
+    Both cache roots, pointed somewhere disposable.
+
+    catalog.CACHE_DIR is patched alongside the two in ui.export because the
+    endpoint answers with cache_size_bytes(), which reads its own module's
+    constant -- and the developer's real cache is several hundred megabytes of
+    pickles that no test may either read or delete.
+    """
+    pickles = tmp_path / "cache"
+    pickles.mkdir()
+    monkeypatch.setattr(export_module, "CACHE_DIR", pickles)
+    monkeypatch.setattr(export_module, "RESPONSE_CACHE_DIR", pickles / "osmnx")
+    monkeypatch.setattr(catalog_module, "CACHE_DIR", pickles)
+    return pickles
+
+
+def _export(client, settings=None):
+    """Apply settings and export, the way the panel does."""
+    client.post("/api/settings", json=settings if settings is not None else VENICE)
+    return client.post("/api/export")
+
+
+def _spy_save(monkeypatch, calls):
+    """Record every save_figure call -- and what the folder looked like during it."""
+    real = export_module.save_figure
+
+    def watching(fig, target, size, fmt, **kwargs):
+        folder = Path(target).parent
+        calls.append({"target": Path(target), "size": size, "fmt": fmt,
+                      "kwargs": kwargs,
+                      "during": sorted(p.name for p in folder.iterdir())})
+        return real(fig, target, size, fmt, **kwargs)
+
+    monkeypatch.setattr(export_module, "save_figure", watching)
+
+
+# -- the file it writes ---------------------------------------------------
+
+
+def test_export_writes_a_cli_shaped_filename(posters_dir):
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = _export(client).json()
+    assert CLI_SHAPE.fullmatch(payload["filename"])
+    assert "_preview" not in payload["filename"]
+    assert payload["bytes"] > 0
+    assert payload["format"] == "png"
+    assert os.path.isfile(payload["path"])
+    assert Path(payload["path"]).parent == posters_dir.resolve()
+
+
+def test_export_uses_the_selected_vector_format(posters_dir):
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = _export(client, {**VENICE, "format": "svg"}).json()
+    assert payload["filename"].endswith(".svg")
+    assert payload["format"] == "svg"
+    assert (posters_dir / payload["filename"]).read_bytes().lstrip()[:5] == b"<?xml"
+
+
+def test_export_lands_in_the_chosen_folder_whatever_the_cwd_is(posters_dir, tmp_path,
+                                                               monkeypatch):
+    """`maptoposter-ui` is a console script: the cwd is wherever the user stood."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = _export(client).json()
+    assert Path(payload["path"]).parent == posters_dir.resolve()
+    assert list(elsewhere.iterdir()) == []          # no stray posters/ beside them
+
+
+def test_export_renders_fresh_at_full_resolution(posters_dir, monkeypatch):
+    """An export is never the preview upscaled: no preview DPI, no exact pixels."""
+    calls = []
+    _spy_save(monkeypatch, calls)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        _export(client)
+    assert len(calls) == 1
+    assert calls[0]["size"].dpi == 50
+    assert calls[0]["size"].exact_pixels is False
+    assert calls[0]["kwargs"].get("preview", False) is False
+
+
+def test_export_runs_on_the_non_droppable_queue(posters_dir, monkeypatch):
+    """A preview arriving mid-export must never cancel the file the user asked for."""
+    submissions = []
+    app = create_app()
+    session = get_session(app)
+    original = session.renders.submit
+
+    def spy(fn, *, droppable=False):
+        submissions.append(droppable)
+        return original(fn, droppable=droppable)
+
+    monkeypatch.setattr(session.renders, "submit", spy)
+    with TestClient(app, base_url=BASE_URL) as client:
+        _export(client)
+    assert submissions == [False]
+
+
+def test_a_city_with_separators_in_it_cannot_pick_the_folder(posters_dir):
+    """generate_output_filename slugs free text straight into a path (§3.7)."""
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = _export(client, {**VENICE, "city": "../../etc/passwd"}).json()
+    assert "/" not in payload["filename"] and "\\" not in payload["filename"]
+    assert Path(payload["path"]).parent == posters_dir.resolve()
+
+
+# -- writing it atomically ------------------------------------------------
+
+
+def test_the_final_name_only_ever_holds_a_complete_poster(posters_dir, monkeypatch):
+    """
+    Ctrl-C bounds the shutdown at three seconds and the render worker is a
+    daemon thread, so a half-written poster at the real name is a file the user
+    would double-click and find broken. The bytes go to a temp file first.
+    """
+    calls = []
+    _spy_save(monkeypatch, calls)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = _export(client).json()
+    assert calls[0]["target"].name != payload["filename"]
+    assert payload["filename"] not in calls[0]["during"]
+    assert sorted(p.name for p in posters_dir.iterdir()) == [payload["filename"]]
+
+
+def test_a_failed_write_leaves_nothing_behind(posters_dir, monkeypatch):
+    def half_a_poster(fig, target, size, fmt, **kwargs):
+        Path(target).write_bytes(b"\x89PNG half")
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(export_module, "save_figure", half_a_poster)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert _export(client).status_code == 500
+    assert list(posters_dir.iterdir()) == []
+
+
+# -- what it says when it fails -------------------------------------------
+
+
+def test_export_write_failure_uses_the_spec_message(posters_dir, monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(export_module, "save_figure", boom)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = _export(client)
+    assert response.status_code == 500
+    body = response.json()
+    assert body["kind"] == "write"
+    assert body["title"] == "Couldn't save the file."
+    assert body["body"] == copy.EXPORT_WRITE_FAIL["body"]
+
+
+def test_the_write_failure_never_names_the_temp_file(posters_dir, monkeypatch):
+    """The temp name is plumbing; the file the user asked for is the news."""
+    seen = {}
+
+    def boom(fig, target, size, fmt, **kwargs):
+        seen["target"] = Path(target)
+        raise OSError(f"[Errno 30] Read-only file system: '{target}'")
+
+    monkeypatch.setattr(export_module, "save_figure", boom)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        body = _export(client).json()
+    assert str(seen["target"]) not in body["detail"]
+    assert seen["target"].name not in body["detail"]
+    assert CLI_SHAPE.search(body["detail"])
+
+
+def test_a_render_failure_is_reported_without_the_temp_path(posters_dir, monkeypatch):
+    """A failed export is not superseded by anything -- it must not vanish (§4.5)."""
+    logo_temp = os.path.join(tempfile.gettempdir(), "maptoposter-logo-9f2a.png")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError(f"cannot identify image file {logo_temp}")
+
+    monkeypatch.setattr(session_module, "render_poster_figure", boom)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = _export(client)
+    assert response.status_code == 500
+    body = response.json()
+    assert body["kind"] == "render"
+    assert body["title"] == copy.RENDER_FAIL["title"]
+    assert logo_temp not in body["body"]
+    assert "maptoposter-logo-9f2a.png" in body["body"]
+    assert list(posters_dir.iterdir()) == []
+
+
+def test_an_export_that_never_ran_is_not_answered_as_a_success(posters_dir):
+    """Shutdown settles pending jobs by dropping them; job.result is then None."""
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        get_session(app).renders.close()
+        response = client.post("/api/export")
+    assert response.status_code == 503
+    assert response.json()["title"] == copy.EXPORT_CANCELLED["title"]
+
+
+# -- what it tells the page -----------------------------------------------
+
+
+def test_export_publishes_a_done_event_the_client_can_deduplicate(posters_dir):
+    """
+    The SSE bus replays its last 64 events to every reconnecting client, so a
+    done event has to be recognisable as one already handled (Task 9 carry).
+    """
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        first = _export(client).json()
+        second = _export(client).json()
+    done = [payload for event, payload in get_session(app).events.history()
+            if event == "done" and payload.get("kind") == "export"]
+    assert [payload["export_id"] for payload in done] == [1, 2]
+    assert [payload["filename"] for payload in done] == [first["filename"],
+                                                         second["filename"]]
+    # Distinct even when two exports inside one second share a filename.
+    assert first["export_id"] != second["export_id"]
+
+
+def test_the_session_remembers_the_last_export(posters_dir):
+    app = create_app()
+    assert get_session(app).last_export is None
+    with TestClient(app, base_url=BASE_URL) as client:
+        payload = _export(client).json()
+    assert get_session(app).last_export == payload
+
+
+# -- download (§3.7) ------------------------------------------------------
+
+
+def test_download_serves_an_exported_file(posters_dir):
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = _export(client).json()
+        response = client.get(f"/api/download/{payload['filename']}")
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].startswith("attachment")
+    assert payload["filename"] in response.headers["content-disposition"]
+    assert response.content == (posters_dir / payload["filename"]).read_bytes()
+
+
+@pytest.mark.parametrize("name", [
+    "../render.py", "..%2Frender.py", "/etc/passwd", "nested/../../render.py",
+])
+def test_download_refuses_to_escape_the_posters_directory(posters_dir, name):
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.get(f"/api/download/{name}").status_code == 404
+
+
+def test_download_of_a_missing_file_is_404(posters_dir):
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.get("/api/download/nope.png").status_code == 404
+
+
+def test_download_only_serves_names_this_server_generates(posters_dir):
+    """
+    Confinement is the floor, not the whole rule.
+
+    posters/ is a folder the user also drops things in, and the browser asks
+    for whatever the page tells it to -- so the name has to look like something
+    an export produced before any of it is read off disk.
+    """
+    (posters_dir / "tax-return.pdf").write_bytes(b"%PDF-1.4 private")
+    (posters_dir / "venice_terracotta_20260101_000000.png").write_bytes(b"\x89PNG ok")
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.get("/api/download/tax-return.pdf").status_code == 404
+        assert client.get(
+            "/api/download/venice_terracotta_20260101_000000.png").status_code == 200
+
+
+def test_download_refuses_a_link_that_points_out_of_the_folder(posters_dir, tmp_path):
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"\x89PNG secret")
+    link = posters_dir / "venice_terracotta_20260101_000001.png"
+    try:
+        link.symlink_to(secret)
+    except (OSError, NotImplementedError):          # unprivileged Windows
+        pytest.skip("symlinks unavailable")
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.get(f"/api/download/{link.name}").status_code == 404
+
+
+# -- reveal (§3.7) --------------------------------------------------------
+
+
+def test_reveal_is_path_confined(posters_dir, monkeypatch):
+    calls = []
+    monkeypatch.setattr(export_module.subprocess, "run",
+                        lambda *a, **kw: calls.append(a[0]))
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        name = _export(client).json()["filename"]
+        assert client.post("/api/reveal", json={"name": name}).status_code == 200
+        assert client.post("/api/reveal",
+                           json={"name": "../render.py"}).status_code == 404
+    assert len(calls) == 1
+    # A list, never a string: the name is free text the user typed into a city
+    # field, and a shell would read anything in it.
+    assert isinstance(calls[0], list)
+    assert any(name in str(part) for part in calls[0])
+
+
+def test_reveal_without_a_name_is_404(posters_dir, monkeypatch):
+    monkeypatch.setattr(export_module.subprocess, "run",
+                        lambda *a, **kw: pytest.fail("nothing to reveal"))
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.post("/api/reveal", json={}).status_code == 404
+        assert client.post("/api/reveal", json={"name": 7}).status_code == 404
+
+
+# -- cache (§2.7) ---------------------------------------------------------
+
+
+def test_clear_cache_removes_pickles_and_reports_bytes(cache_dirs):
+    (cache_dirs / "graph_1_2_667_all.pkl").write_bytes(b"0" * 100)
+    (cache_dirs / "osmnx").mkdir()
+    (cache_dirs / "osmnx" / "resp.json").write_bytes(b"0" * 20)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = client.post("/api/cache/clear").json()
+    assert payload["removed"] == 2
+    assert payload["freed_bytes"] == 120
+    assert payload["cache_bytes"] == 0
+    assert list(cache_dirs.rglob("*.pkl")) == []
+
+
+def test_clearing_an_empty_cache_reports_nothing(cache_dirs, monkeypatch):
+    monkeypatch.setattr(export_module, "CACHE_DIR", cache_dirs / "gone")
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = client.post("/api/cache/clear").json()
+    assert payload == {"removed": 0, "freed_bytes": 0, "cache_bytes": 0}
+
+
+def test_clear_cache_survives_a_file_it_cannot_delete(cache_dirs, monkeypatch):
+    (cache_dirs / "keep.pkl").write_bytes(b"0" * 10)
+    (cache_dirs / "go.pkl").write_bytes(b"0" * 5)
+
+    real_unlink = Path.unlink
+
+    def stubborn(self, *args, **kwargs):
+        if self.name == "keep.pkl":
+            raise PermissionError("in use")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", stubborn)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        payload = client.post("/api/cache/clear").json()
+    assert payload["removed"] == 1
+    assert payload["freed_bytes"] == 5

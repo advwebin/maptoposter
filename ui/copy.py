@@ -98,6 +98,14 @@ EXPORT_WRITE_FAIL = {
     "title": "Couldn't save the file.",
     "body": "Check that `posters/` exists and is writable.",
 }
+# Not in §5: the render queue only refuses work while the server is shutting
+# down. An export is never superseded, so this is the one way it can end
+# without either a file or a failure -- and it has to say so rather than answer
+# an empty success.
+EXPORT_CANCELLED = {
+    "title": "Studio is shutting down.",
+    "body": "The export didn't run — nothing was written.",
+}
 # Not in §5: the spec has no wording for matplotlib itself failing, which is
 # either a bug or an unreadable font/logo file. The body carries the exception
 # text -- there is nothing more useful to say and nothing for the user to fix.

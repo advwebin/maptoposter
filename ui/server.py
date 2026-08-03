@@ -14,7 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 
 from ui import copy
-from ui.catalog import bootstrap_payload
+from ui.catalog import bootstrap_payload, cache_size_bytes
+from ui.export import (
+    ExportError,
+    clear_caches,
+    reveal_in_file_manager,
+    safe_detail,
+    safe_poster_path,
+)
 from ui.logo import validate_logo
 from ui.session import get_session
 
@@ -159,10 +166,71 @@ def create_app() -> FastAPI:
         if job.error is not None:
             return JSONResponse({"kind": "render",
                                  **copy.formatted(copy.RENDER_FAIL,
-                                                  detail=str(job.error))},
+                                                  detail=safe_detail(str(job.error)))},
                                 status_code=500, headers=NO_STORE)
         return Response(content=job.result, media_type="image/png",
                         headers=NO_STORE)
+
+    @app.post("/api/export")
+    def export() -> Response:
+        """
+        Write the poster at full resolution, and block until it exists.
+
+        Non-droppable, so a preview arriving mid-export can never cancel the
+        file the user asked for -- and unbounded, because a 24x36 in poster at
+        300 DPI legitimately takes minutes and a timeout here would report a
+        failure for an export that is still going to land.
+
+        Every way this ends is answered on this response. An export is the one
+        job nothing supersedes, so a failure that only went to the event bus
+        would be a click that produced no file and said nothing.
+        """
+        session = get_session(app)
+        job = session.renders.submit(session.export_poster)   # never droppable
+        job.wait()
+        if job.dropped:
+            # Only reachable once the queue is closed, i.e. during shutdown.
+            return JSONResponse({"kind": "cancelled",
+                                 **copy.formatted(copy.EXPORT_CANCELLED)},
+                                status_code=503, headers=NO_STORE)
+        if isinstance(job.error, ExportError):
+            return JSONResponse(job.error.payload, status_code=500, headers=NO_STORE)
+        if job.error is not None:
+            return JSONResponse({"kind": "render",
+                                 **copy.formatted(copy.RENDER_FAIL,
+                                                  detail=safe_detail(str(job.error)))},
+                                status_code=500, headers=NO_STORE)
+        return JSONResponse(job.result, headers=NO_STORE)
+
+    @app.get("/api/download/{name:path}")
+    def download(name: str) -> Response:
+        """Hand the file to the browser. `:path` so an escape attempt is ours to
+        refuse rather than a route that quietly does not match."""
+        path = safe_poster_path(name)
+        if path is None:
+            return JSONResponse({"kind": "not_found"}, status_code=404,
+                                headers=NO_STORE)
+        return FileResponse(path, filename=path.name, headers=NO_STORE,
+                            media_type="application/octet-stream")
+
+    @app.post("/api/reveal")
+    def reveal(payload: dict = Body(default={})) -> Response:
+        """Show the file in Finder/Explorer -- the other half of §3.7."""
+        name = payload.get("name")
+        path = safe_poster_path(name if isinstance(name, str) else "")
+        if path is None:
+            return JSONResponse({"kind": "not_found"}, status_code=404,
+                                headers=NO_STORE)
+        reveal_in_file_manager(path)
+        return JSONResponse({"ok": True}, headers=NO_STORE)
+
+    @app.post("/api/cache/clear")
+    def cache_clear() -> Response:
+        """Empty both caches and answer with what is left, so the panel never
+        has to guess at the number it shows next to the button (§2.7)."""
+        result = clear_caches()
+        return JSONResponse({**result, "cache_bytes": cache_size_bytes()},
+                            headers=NO_STORE)
 
     @app.post("/api/logo")
     def upload_logo(file: UploadFile = File(...),

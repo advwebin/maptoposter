@@ -26,6 +26,7 @@ from themes import load_theme
 from ui import copy
 from ui.catalog import CURATED_FONTS
 from ui.events import EventBus
+from ui.export import write_poster
 from ui.logo import LogoUpload
 from ui.logo import discard as discard_logo
 from ui.renderqueue import RenderQueue
@@ -89,6 +90,8 @@ class StudioSession:
         self.data: FetchedData | None = None
         self.loaded: LoadedMap | None = None
         self.logo: LogoUpload | None = None
+        self.last_export: dict | None = None
+        self._exports = 0
         self.events = EventBus()
         self.renders = RenderQueue()
         self._job: threading.Thread | None = None
@@ -487,6 +490,36 @@ class StudioSession:
                         facecolor=options.theme["bg"], preview=True,
                         progress=self.publish)
             return buffer.getvalue()
+
+    def export_poster(self) -> dict:
+        """
+        Render fresh at full resolution and write the file. Runs on the worker.
+
+        Never the preview upscaled: preview pixels are a 96 DPI approximation
+        with a 1:1 figure-fraction mapping the drag targets need, and printing
+        one would be printing the approximation.
+
+        The failure path is deliberately silent on the event bus. An export is
+        never superseded, so the request that started it is still open and gets
+        the whole message; publishing it as well would show it twice, and the
+        bus replays its last events to every reconnecting client -- which would
+        resurrect a failure the user already dismissed.
+        """
+        # One snapshot for the filename, so the name describes the settings the
+        # panel had when it asked. render_options takes its own, a moment later.
+        s, _ = self._snapshot()
+        options = self.render_options(preview=False)
+        with self._figure(options) as fig:
+            result = write_poster(fig, options, s.city, s.theme, s.format,
+                                  progress=self.publish)
+        with self.lock:
+            self._exports += 1
+            # A run marker, because the done event below is replayed to anyone
+            # who reconnects and two exports one second apart share a filename.
+            result = {**result, "export_id": self._exports}
+            self.last_export = result
+        self.publish("done", {"kind": "export", **result})
+        return result
 
 
 _CREATE_LOCK = threading.Lock()
