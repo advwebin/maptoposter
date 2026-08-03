@@ -33,10 +33,11 @@ const ANCHOR_CELLS = [
   { position: "bottom-right", cx: 2, cy: 0 },
 ];
 
-// ui.settings clamps neither of these, so the panel is the cap. Read from
-// constants rather than off the inputs: the min/max attributes are the same two
-// numbers, and a control that trusts its own DOM for its bounds is a control
-// that stops clamping the day somebody edits the markup.
+// ui.settings clamps both to the same bounds (settings.py:188-189); these
+// constants mirror them so the panel never offers a value the echo will move.
+// Read from constants rather than off the inputs: the min/max attributes are
+// the same two numbers, and a control that trusts its own DOM for its bounds is
+// a control that stops clamping the day somebody edits the markup.
 const SIZE_MIN = 4;
 const SIZE_MAX = 40;
 const OPACITY_MIN = 0;

@@ -252,8 +252,12 @@ export function mountLogoDrag(frame) {
   // §7: drag is an accelerator, never the only way.
   handle.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      // The group's roving tab stop, not the checked anchor: with the title
+      // block away from the bottom the checked anchor is above-title, which the
+      // panel has disabled, and focusing a disabled button does nothing at all.
+      // Escape would leave the user standing in an overlay with no way out.
       document.getElementById("logo-anchors")
-        ?.querySelector("[aria-checked=true]")?.focus();
+        ?.querySelector('[tabindex="0"]')?.focus();
       return;
     }
     const move = ARROWS[event.key];

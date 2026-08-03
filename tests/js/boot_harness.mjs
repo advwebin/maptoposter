@@ -190,7 +190,10 @@ class Element {
     return !event.defaultPrevented;
   }
 
-  focus() { document.activeElement = this; }
+  // A disabled control cannot take focus in a browser, and neither can this
+  // one: an Escape that "lands" on a button the user cannot press is a keyboard
+  // trap that a stub without this guard reports as a pass.
+  focus() { if (!this.disabled) document.activeElement = this; }
   blur() { if (document.activeElement === this) document.activeElement = null; }
   // A disabled control fires nothing in a browser, so neither does this one:
   // a scenario that "passes" by clicking a button the user cannot press is
@@ -975,6 +978,24 @@ try {
         "the logo controls existed before a logo did");
   check(id("poster-logo").hidden === true, "the drag handle existed before a logo did");
 
+  // §7: the zone is a tab stop, so it opens the file picker from the keyboard
+  // too -- and exactly once. The browse button inside it activates on the same
+  // two keys, so an unguarded handler on the zone would open the picker twice
+  // for one press.
+  let picks = 0;
+  id("logo-file").addEventListener("click", () => { picks += 1; });
+  fire(id("logo-dropzone"), "keydown", { key: "Enter" });
+  check(picks === 1, `Enter on the drop zone opened the picker ${picks} times`);
+  fire(id("logo-dropzone"), "keydown", { key: " " });
+  check(picks === 2, `Space on the drop zone opened the picker ${picks - 1} times`);
+  fire(id("logo-dropzone"), "keydown", { key: "Tab" });
+  check(picks === 2, "Tab through the drop zone opened the file picker");
+  // Bubbles to the zone, but it is the button's press, not the zone's.
+  fire(id("logo-browse"), "keydown", { key: "Enter" });
+  check(picks === 2, "one Enter on the browse button opened the picker twice");
+  id("logo-browse").click();
+  check(picks === 3, "the browse button did not open the picker");
+
   // The stage is the discoverable drop target, and the browser hands over a
   // File the panel never parses -- it goes straight back out as multipart.
   const png = { name: "logo.png", type: "image/png" };
@@ -1058,6 +1079,22 @@ try {
         `a drop in open water moved the logo to ${server.settings.logo_position}`);
   near(handle.style.left, 12, "handle left after an empty drop");
 
+  /* --- a capture lost to a system gesture is not a drop ------------------- */
+
+  fire(handle, "pointerdown", { clientX: 40, clientY: 570 });
+  // Over bottom-right, which would have been the landing anchor had this been
+  // a real release.
+  fire(handle, "pointermove", { clientX: 20 + 0.91 * 400, clientY: 10 + 0.94 * 600 });
+  check(targets.querySelectorAll(".anchor-target--on").length === 1,
+        "the drag never highlighted the anchor it was over");
+  fire(handle, "pointercancel", { clientX: 20 + 0.91 * 400, clientY: 10 + 0.94 * 600 });
+  await settle();
+  check(server.settings.logo_position === "bottom-left",
+        `a cancelled drag landed on ${server.settings.logo_position}`);
+  check(targets.hidden === true, "the anchor targets outlived a cancelled drag");
+  check(handle.style.opacity === "", "the handle stayed faded after a cancelled drag");
+  near(handle.style.left, 12, "handle left after a cancelled drag");
+
   /* --- §7: the arrows do the same thing from the keyboard ----------------- */
 
   fire(handle, "keydown", { key: "ArrowUp" });
@@ -1101,6 +1138,16 @@ try {
         `targets with above-title unavailable: ${targets.querySelectorAll("circle").length}`);
   check(anchorAt("bottom-left").getAttribute("tabindex") === "0",
         "the tab stop was left on the anchor that cannot be pressed");
+
+  // §7: Escape leaves the overlay for the panel. This is the state where the
+  // obvious target is the wrong one -- the checked anchor is above-title, which
+  // is disabled here, and focusing a disabled button does nothing at all. The
+  // handle would keep focus and there would be no way out of it by keyboard.
+  handle.focus();
+  fire(handle, "keydown", { key: "Escape" });
+  check(document.activeElement === anchorAt("bottom-left"),
+        "Escape from the handle stranded focus in the overlay: "
+        + `${document.activeElement?.dataset?.anchor ?? "nothing"} has focus`);
 
   id("undo-anchor").click();
   await settle();
