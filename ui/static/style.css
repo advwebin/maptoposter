@@ -751,6 +751,21 @@ details .help { margin-top: var(--space-2); }
 #group-text > label.field-label { margin-top: var(--space-3); }
 #wallpaper-hint, #font-custom, #font-state { margin-top: var(--space-2); }
 
+/* §2.4's edge fade: a checkbox row, then two slider pairs that go quiet rather
+   than disappearing while it is off. The whole block is hidden in wallpaper
+   mode by panel-text.js -- there is no fade there to control. */
+.toggle-row { display: flex; align-items: center; gap: var(--space-2);
+              margin-top: var(--space-4); }
+.toggle-row > input[type="checkbox"] { width: auto; height: auto; margin: 0;
+                                       accent-color: var(--accent); }
+#fade-help { margin-top: var(--space-1); }
+#fade-height, #fade-opacity { width: 100%; margin: 0; accent-color: var(--accent); }
+#fade-height-number, #fade-opacity-number { margin-top: var(--space-2); }
+#fade-reason { margin-top: var(--space-2); }
+/* A disabled slider still tracks the pointer in some engines; the pair reads as
+   inert only if it looks it. */
+#fade-controls input:disabled { opacity: .5; }
+
 #disclosure-labels > :not(summary) { padding-left: var(--space-3); }
 #disclosure-labels .field-label { display: block; margin: var(--space-3) 0 var(--space-1); }
 #disclosure-labels[data-disabled] > summary { color: var(--text-faint); }

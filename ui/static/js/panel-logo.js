@@ -5,7 +5,8 @@
 // aspect, and dragging on the preview itself (logo-drag.js).
 
 import { api } from "./api.js";
-import { el, message, setText, setValue } from "./dom.js";
+import { el, message, setText, sliderPair } from "./dom.js";
+import { percent } from "./format.js";
 import { anchorInDirection, FALLBACK_ANCHOR } from "./logo-drag.js";
 import { errorPayload, pushSettings, store } from "./app.js";
 
@@ -60,9 +61,6 @@ const ABOVE_TITLE_REASON = "Available when the title block is at the bottom.";
 // come from: session.logo_spec substitutes the anchor at render time and the
 // settings echo never carries the substitution, only the ingredients for it.
 const ANCHOR_MOVED = 'Moved to bottom left — "Above title" needs the title at the bottom.';
-
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-const percent = (fraction) => Math.round((Number(fraction) || 0) * 100);
 
 export function mountLogo(root) {
   const commit = (patch) => {
@@ -152,52 +150,20 @@ export function mountLogo(root) {
 
   /* --------------------------------------------------------- the sliders */
 
-  const slider = (id, min, max) => el("input", { id, type: "range",
-                                                 min: String(min), max: String(max) });
-  const spinner = (id, min, max, label) => el("input", {
-    id, class: "num", type: "number", min: String(min), max: String(max),
-    "aria-label": label,
+  const size = sliderPair({
+    id: "logo-size", label: "Width", low: SIZE_MIN, high: SIZE_MAX,
+    ariaLabel: "Logo width as a percentage of the poster",
+    caption: (v) => `${v}% of poster`,
+    onCommit: (v) => commit({ logo_size: v / 100 }),
   });
-  const output = (id) => el("output", { id, class: "num" });
-
-  const sizeSlider = slider("logo-size", SIZE_MIN, SIZE_MAX);
-  const sizeNumber = spinner("logo-size-number", SIZE_MIN, SIZE_MAX,
-                             "Logo width as a percentage of the poster");
-  const sizeValue = output("logo-size-value");
-  const opacitySlider = slider("logo-opacity", OPACITY_MIN, OPACITY_MAX);
-  const opacityNumber = spinner("logo-opacity-number", OPACITY_MIN, OPACITY_MAX,
-                                "Logo opacity percentage");
-  const opacityValue = output("logo-opacity-value");
-
-  const pair = ({ range, number, out, key, low, high, caption }) => {
-    const sync = (raw) => {
-      const value = clamp(Math.round(Number(raw)), low, high);
-      range.value = String(value);
-      number.value = String(value);
-      setText(out, caption(value));
-      commit({ [key]: value / 100 });
-    };
-    range.addEventListener("input", (event) => sync(event.target.value));
-    // On change, not input: a number field is half-typed for as long as it takes
-    // to type "40", and 4 is a size the poster would be re-rendered at.
-    number.addEventListener("change", (event) => {
-      if (event.target.value !== "") sync(event.target.value);
-    });
-  };
-  pair({ range: sizeSlider, number: sizeNumber, out: sizeValue, key: "logo_size",
-         low: SIZE_MIN, high: SIZE_MAX, caption: (v) => `${v}% of poster` });
-  pair({ range: opacitySlider, number: opacityNumber, out: opacityValue,
-         key: "logo_opacity", low: OPACITY_MIN, high: OPACITY_MAX,
-         caption: (v) => `${v}%` });
-
-  const sliderRow = (id, label, out) => el("div", { class: "slider-row" }, [
-    el("label", { class: "field-label", for: id, textContent: label }), out,
-  ]);
+  const opacity = sliderPair({
+    id: "logo-opacity", label: "Opacity", low: OPACITY_MIN, high: OPACITY_MAX,
+    ariaLabel: "Logo opacity percentage", caption: (v) => `${v}%`,
+    onCommit: (v) => commit({ logo_opacity: v / 100 }),
+  });
 
   const controls = el("div", { id: "logo-controls", hidden: true }, [
-    chip, notice, picker, anchorNote,
-    sliderRow("logo-size", "Width", sizeValue), sizeSlider, sizeNumber,
-    sliderRow("logo-opacity", "Opacity", opacityValue), opacitySlider, opacityNumber,
+    chip, notice, picker, anchorNote, ...size.nodes, ...opacity.nodes,
   ]);
 
   root.replaceChildren(
@@ -331,14 +297,8 @@ export function mountLogo(root) {
     // §9.2: every value below is the server's echo, so a size the server
     // normalised is the size the slider shows.
     const s = state.settings;
-    const size = clamp(percent(s.logo_size), SIZE_MIN, SIZE_MAX);
-    setValue(sizeSlider, size);
-    setValue(sizeNumber, size);
-    setText(sizeValue, `${size}% of poster`);
-    const opacity = clamp(percent(s.logo_opacity), OPACITY_MIN, OPACITY_MAX);
-    setValue(opacitySlider, opacity);
-    setValue(opacityNumber, opacity);
-    setText(opacityValue, `${opacity}%`);
+    size.render(percent(s.logo_size));
+    opacity.render(percent(s.logo_opacity));
 
     const server = state.server;
     if (!server) return;

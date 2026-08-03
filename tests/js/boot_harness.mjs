@@ -54,6 +54,9 @@ class Element {
     this.style = {};
     this.hidden = false;
     this.disabled = false;
+    // A checkbox starts unchecked in a browser, and the fade toggle is read
+    // back off this property by its own change handler.
+    this.checked = false;
     this.value = "";
     this.id = "";
     this._listeners = new Map();
@@ -387,7 +390,9 @@ const BOOTSTRAP = {
 // way a real POST /api/settings changes its answer as the session changes.
 const server = {
   settings: { ...BOOTSTRAP.defaults, distance: 18000, network_type: "all", format: "png",
-              latitude: null, longitude: null },
+              latitude: null, longitude: null,
+              // §2.4's fade, at the defaults that reproduce the legacy poster.
+              fade_enabled: true, fade_height: 1.0, fade_opacity: 1.0 },
   width_px: 3508, height_px: 4961, dpi: 300, exact_pixels: true, aspect: 3508 / 4961,
   errors: [], notices: [], dpi_enabled: true,
   // layout.compute_text_layout's title_y at the 12x16 unit scale, and the two
@@ -1026,10 +1031,27 @@ try {
   const positions = document.querySelectorAll("#text-position [role=radio]");
   check(positions.length === 3, `title block options: ${positions.length}`);
   check(positions[0].getAttribute("aria-checked") === "true", "Bottom was not the default");
+
+  // §2.4's edge fade, at the defaults that reproduce the legacy poster.
+  check(id("fade-controls").hidden === false, "the fade block never mounted");
+  check(id("fade-enabled").checked === true, "the fade did not open switched on");
+  check(id("fade-height").value === "100" && id("fade-opacity").value === "100",
+        `fade sliders opened at ${id("fade-height").value} / ${id("fade-opacity").value}`);
+  check(textOf("fade-height-value") === "100% of standard",
+        `fade height readout: ${textOf("fade-height-value")}`);
+  check(id("fade-height").disabled === false,
+        "the fade sliders were dead while the fade was on");
+  check(id("fade-reason").hidden === true,
+        "an enabled fade still carried its disabled reason");
+
   positions[2].click();
   await settle();
   check(server.settings.text_position === "none", "the title block never changed");
   check(id("wallpaper-hint").hidden === false, "the wallpaper hint never appeared");
+  // §2.4: wallpaper mode has no fade at all, so the block goes rather than
+  // sitting there offering three controls over something that is not drawn.
+  check(id("fade-controls").hidden === true,
+        "the fade block survived wallpaper mode");
   check(id("display-city").disabled === true,
         "the rename fields stayed live in wallpaper mode");
   check(id("rename-reason").hidden === false, "the disabled disclosure carried no reason");
@@ -1038,9 +1060,63 @@ try {
         "the disclosure's reason was not on its summary");
   positions[0].click();
   await settle();
+  check(id("fade-controls").hidden === false, "the fade block never came back");
   check(id("display-city").disabled === false, "the rename fields never came back");
   check(id("display-city").placeholder === "Venice",
         `the rename placeholder does not mirror the city: ${id("display-city").placeholder}`);
+
+  // §4.7: the toggle takes the two pairs down with it rather than hiding them --
+  // what they hold is still what the fade will be when it comes back -- and it
+  // says in words what would bring them back, not only in a tooltip.
+  const fadeToggle = id("fade-enabled");
+  fadeToggle.checked = false;
+  fire(fadeToggle, "change");
+  await settle();
+  check(server.settings.fade_enabled === false, "the fade toggle never reached the server");
+  check(id("fade-height").disabled === true && id("fade-opacity").disabled === true,
+        "the fade sliders stayed live with the fade switched off");
+  check(id("fade-height-number").disabled === true,
+        "the number half of the pair stayed live with the fade switched off");
+  check(id("fade-controls").hidden === false,
+        "switching the fade off hid the controls instead of disabling them");
+  check(textOf("fade-reason") === "Turn Edge fade on to adjust it.",
+        `fade reason: ${JSON.stringify(textOf("fade-reason"))}`);
+  check(id("fade-height").title === "Turn Edge fade on to adjust it.",
+        `fade slider tooltip: ${id("fade-height").title}`);
+  fadeToggle.checked = true;
+  fire(fadeToggle, "change");
+  await settle();
+  check(server.settings.fade_enabled === true, "the fade never came back on");
+  check(id("fade-height").disabled === false, "the fade sliders never came back");
+  check(id("fade-reason").hidden === true, "the disabled reason outlived the disabled state");
+
+  // The same slider+number pair as the logo group's, so it hard-caps the same way.
+  id("fade-height").value = "150";
+  fire(id("fade-height"), "input");
+  await settle();
+  check(server.settings.fade_height === 1.5, `fade height reached ${server.settings.fade_height}`);
+  check(id("fade-height-number").value === "150",
+        `the number field did not follow the fade slider: ${id("fade-height-number").value}`);
+  check(textOf("fade-height-value") === "150% of standard",
+        `fade height readout: ${textOf("fade-height-value")}`);
+  id("fade-height-number").value = "500";
+  fire(id("fade-height-number"), "change");
+  await settle();
+  check(server.settings.fade_height === 2,
+        `the fade height cap let ${server.settings.fade_height} past`);
+  id("fade-opacity").value = "40";
+  fire(id("fade-opacity"), "input");
+  await settle();
+  check(server.settings.fade_opacity === 0.4,
+        `fade opacity reached ${server.settings.fade_opacity}`);
+  check(textOf("fade-opacity-value") === "40%",
+        `fade opacity readout: ${textOf("fade-opacity-value")}`);
+  // Back to the defaults, so the rest of the run is about the poster it started with.
+  id("fade-height-number").value = "100";
+  fire(id("fade-height-number"), "change");
+  id("fade-opacity-number").value = "100";
+  fire(id("fade-opacity-number"), "change");
+  await settle();
 
   id("display-city").value = "リスボン";
   fire(id("display-city"), "input");

@@ -36,6 +36,14 @@ export function km(metres) {
   return `${Number.isInteger(value) ? value : value.toFixed(1)} km`;
 }
 
+// A stored fraction as the whole-number percentage its control is calibrated in.
+// Both slider pairs that exist -- the logo's and the edge fade's -- are
+// percentages on screen and fractions on the wire, and they must round the same
+// way or the same value reads differently in two groups.
+export function percent(fraction) {
+  return Math.round((Number(fraction) || 0) * 100);
+}
+
 export function elapsed(ms) {
   const total = Math.max(0, Math.floor(Number(ms) / 1000));
   const minutes = String(Math.floor(total / 60)).padStart(2, "0");

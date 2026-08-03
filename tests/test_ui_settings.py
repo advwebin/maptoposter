@@ -14,6 +14,8 @@ from ui.server import create_app
 from ui.session import StudioSession, get_session
 from ui.settings import (
     DEFAULT_SETTINGS,
+    FADE_HEIGHT_MAX,
+    FADE_HEIGHT_MIN,
     FETCH_RADIUS_MAX_M,
     MAX_DISTANCE_M,
     MIN_DISTANCE_M,
@@ -118,6 +120,50 @@ def test_layout_metrics_are_published_for_the_drag_targets():
     assert resolve_settings(_settings(text_position="none")).layout is None
 
 
+def test_fade_defaults_are_the_legacy_fade():
+    assert DEFAULT_SETTINGS["fade_enabled"] is True
+    assert DEFAULT_SETTINGS["fade_height"] == 1.0
+    assert DEFAULT_SETTINGS["fade_opacity"] == 1.0
+    fresh = Settings.from_payload({})
+    assert (fresh.fade_enabled, fresh.fade_height, fresh.fade_opacity) == (True, 1.0, 1.0)
+
+
+@pytest.mark.parametrize("sent,expected", [
+    (0.25, 0.25), (2.0, 2.0), (1.0, 1.0),
+    (0.0, FADE_HEIGHT_MIN), (-3, FADE_HEIGHT_MIN),
+    (9.5, FADE_HEIGHT_MAX),
+    # Non-finite floats are rejected outright rather than clamped (see _finite):
+    # NaN would slip through _clamp unchanged and land in the JSON response.
+    (1e400, 1.0), ("nonsense", 1.0), (None, 1.0),
+])
+def test_fade_height_is_clamped_to_its_control_range(sent, expected):
+    assert Settings.from_payload({"fade_height": sent}).fade_height == expected
+
+
+@pytest.mark.parametrize("sent,expected", [
+    (0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (-1, 0.0), (4, 1.0), ("", 1.0),
+])
+def test_fade_opacity_is_clamped_to_zero_through_one(sent, expected):
+    assert Settings.from_payload({"fade_opacity": sent}).fade_opacity == expected
+
+
+@pytest.mark.parametrize("sent,expected", [
+    (True, True), (False, False), (None, False), (0, False), (1, True),
+])
+def test_fade_enabled_degrades_rather_than_raising(sent, expected):
+    assert Settings.from_payload({"fade_enabled": sent}).fade_enabled is expected
+
+
+def test_the_fade_never_touches_the_download():
+    # The invariant behind §2.4's fade rows being local: none of the three is in
+    # the job's identity, and none of them changes how much is fetched.
+    base = _settings()
+    faded = _settings(fade_enabled=False, fade_height=2.0, fade_opacity=0.3)
+    assert place_key(base) == place_key(faded)
+    assert (fetch_radius(base, resolve_settings(base).size)
+            == fetch_radius(faded, resolve_settings(faded).size))
+
+
 def test_large_area_nudge_appears_only_for_big_all_network_pulls():
     assert any(n["kind"] == "large_area"
                for n in resolve_settings(_settings(distance=18000)).notices)
@@ -212,6 +258,9 @@ NEEDS_FETCH_CASES = [
     ({"dpi": 72}, False),
     ({"text_position": "none"}, False),
     ({"logo_size": 0.3}, False),
+    ({"fade_enabled": False}, False),               # §2.4's fade is render-only
+    ({"fade_height": 2.0}, False),
+    ({"fade_opacity": 0.4}, False),
     ({"pixels_w": 3000, "pixels_h": 1000, "preset": None}, True),   # wider than 16:9
     ({"distance": 4000}, True),
     ({"city": "Verona"}, True),

@@ -6,6 +6,7 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt  # noqa: E402
 import networkx as nx  # noqa: E402
+import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 from PIL import Image  # noqa: E402
 
@@ -89,6 +90,48 @@ def test_no_text_means_no_fades():
     # text_position="none" is the wallpaper case: nothing for a scrim to sit under.
     assert compute_text_layout(12, 16, "none") is None
     assert gradient_locations(None) == ()
+
+
+def test_the_fade_toggle_removes_both_edges():
+    # §2.4's Edge fade, off: no edges at all, so no artists rather than invisible
+    # ones -- and the answer does not depend on where the title block is.
+    lay = compute_text_layout(12, 16, "bottom")
+    assert gradient_locations(lay, False) == ()
+    assert gradient_locations(compute_text_layout(12, 16, "top"), False) == ()
+    assert gradient_locations(lay, True) == ("bottom", "top")
+    # Wallpaper mode is unconditional: the toggle cannot put a fade back.
+    assert gradient_locations(None, True) == ()
+
+
+def _gradient_alphas(location, opacity):
+    fig, ax = plt.subplots()
+    try:
+        ax.set_xlim(0.0, 10.0)
+        ax.set_ylim(0.0, 100.0)
+        create_gradient_fade(ax, "#FFFFFF", location=location, opacity=opacity)
+        # The image's data runs 0..1 through the colormap, so the ramp is read
+        # off the map itself rather than off the pixels it was drawn into.
+        return ax.images[-1].get_cmap()(np.linspace(0, 1, 256))[:, 3]
+    finally:
+        plt.close(fig)
+
+
+def test_fade_opacity_defaults_to_the_legacy_full_ramp():
+    alphas = _gradient_alphas("bottom", 1.0)
+    assert alphas[0] == pytest.approx(1.0)
+    assert alphas[-1] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("opacity", [0.0, 0.25, 0.5, 1.0])
+def test_fade_opacity_scales_the_maximum_without_reshaping_the_ramp(opacity):
+    for location, flat_end in (("bottom", 0), ("top", -1)):
+        alphas = _gradient_alphas(location, opacity)
+        assert alphas[flat_end] == pytest.approx(opacity)
+        assert alphas[-1 - flat_end] == pytest.approx(0.0)
+        # Still linear: every step is the same size, so a weaker fade is the
+        # same gradient seen through the map rather than a different curve.
+        steps = np.diff(alphas)
+        assert steps.max() - steps.min() == pytest.approx(0.0, abs=1e-12)
 
 
 def test_edge_widths_default_scale_matches_legacy():
@@ -293,6 +336,70 @@ def test_placeholder_honours_text_position_none(stub_osm):
         assert list(fig.axes[0].images) == []
     finally:
         plt.close(fig)
+
+
+def _poster_pixels(tiny_graph, **fade):
+    """The rendered poster's actual pixels, small enough to render six times."""
+    size = SizeSpec(4.0, 6.0, 100, exact_pixels=True)
+    data = FetchedData(graph=tiny_graph, water=None, parks=None,
+                       point=(45.4371908, 12.3345898))
+    fig = render_poster_figure(data, _options(size=size, **fade))
+    try:
+        buffer = io.BytesIO()
+        save_figure(fig, buffer, size, "png", facecolor=THEME["bg"])
+    finally:
+        plt.close(fig)
+    return Image.open(io.BytesIO(buffer.getvalue())).convert("RGBA").tobytes()
+
+
+def test_the_fade_defaults_render_the_legacy_poster(stub_osm, tiny_graph):
+    # The pin on "the defaults change nothing". Comparing decoded pixels rather
+    # than PNG bytes on purpose: the encoder's metadata is not the poster, and a
+    # test that could fail on it would be a test nobody trusts.
+    default = _poster_pixels(tiny_graph)
+    spelled_out = _poster_pixels(tiny_graph, fade_enabled=True, fade_height=1.0,
+                                 fade_opacity=1.0)
+    assert default == spelled_out
+    # And it is not vacuously green: each of the three genuinely moves pixels,
+    # so an implementation that quietly stopped drawing the fade would fail here
+    # rather than pass by drawing nothing twice.
+    assert _poster_pixels(tiny_graph, fade_enabled=False) != default
+    assert _poster_pixels(tiny_graph, fade_opacity=0.5) != default
+    assert _poster_pixels(tiny_graph, fade_height=2.0) != default
+
+
+def test_the_fade_toggle_keeps_the_text_block(stub_osm, tiny_graph):
+    # The whole difference between switching the fade off and wallpaper mode:
+    # no scrims either way, but the title, country and coordinates still print.
+    data = FetchedData(graph=tiny_graph, water=None, parks=None,
+                       point=(45.4371908, 12.3345898))
+    fig = render_poster_figure(data, _options(fade_enabled=False))
+    try:
+        assert list(fig.axes[0].images) == []
+        texts = [t.get_text() for t in fig.axes[0].texts]
+        assert "V  E  N  I  C  E" in texts
+        assert "ITALY" in texts
+    finally:
+        plt.close(fig)
+
+
+def test_the_fade_extent_reaches_the_figure_through_the_layout(stub_osm, tiny_graph):
+    # Regression guard on the *wiring*: fade_height has to arrive at
+    # compute_text_layout, and the resulting frac at create_gradient_fade. Both
+    # unit tests stay green if either call site drops its argument.
+    data = FetchedData(graph=tiny_graph, water=None, parks=None,
+                       point=(45.4371908, 12.3345898))
+    for height, expected in ((1.0, 0.25), (2.0, 0.5)):
+        fig = render_poster_figure(data, _options(fade_height=height))
+        try:
+            ax = fig.axes[0]
+            y_range = ax.get_ylim()[1] - ax.get_ylim()[0]
+            bottom = next(image for image in ax.images
+                          if image.get_extent()[2] == ax.get_ylim()[0])
+            covered = (bottom.get_extent()[3] - bottom.get_extent()[2]) / y_range
+            assert covered == pytest.approx(expected)
+        finally:
+            plt.close(fig)
 
 
 def test_render_poster_figure_places_a_logo(stub_osm, tmp_path):

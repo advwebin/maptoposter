@@ -589,6 +589,9 @@ class StudioSession:
             display_city=s.poster_city,
             display_country=s.poster_country,
             text_position=s.text_position,
+            fade_enabled=s.fade_enabled,
+            fade_height=s.fade_height,
+            fade_opacity=s.fade_opacity,
             logo=self.logo_spec(s, resolved),
             fonts=self.load_session_fonts(s),
         )

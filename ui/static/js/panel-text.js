@@ -3,10 +3,21 @@
 // behind a disclosure, because renaming Lisbon to リスボン is a thing about ten
 // people in a hundred want and none of them want to scroll past.
 
-import { el, segmented, setText, setValue } from "./dom.js";
+import { el, segmented, setText, setValue, sliderPair } from "./dom.js";
+import { percent } from "./format.js";
 import { pushSettings, store } from "./app.js";
 
 const POSITIONS = [["bottom", "Bottom"], ["top", "Top"], ["none", "None"]];
+
+// ui.settings clamps both to the same bounds (FADE_HEIGHT_MIN/MAX and 0..1), as
+// percentages here because that is the unit the controls are calibrated in.
+// Constants rather than the inputs' own min/max, for panel-logo's reason: a
+// control that reads its bounds off its own DOM stops clamping the day somebody
+// edits the markup.
+const FADE_HEIGHT_MIN = 25;
+const FADE_HEIGHT_MAX = 200;
+const FADE_OPACITY_MIN = 0;
+const FADE_OPACITY_MAX = 100;
 
 // ui.catalog.CURATED_FONTS[0]. The bundled Roboto is not a Google family and
 // must never be downloaded, so the string is compared, not retyped.
@@ -18,6 +29,14 @@ const WALLPAPER_HINT = "Wallpaper mode — the map fills the whole poster.";
 const RENAME_HELP = "Changes only what's printed on the poster. The map stays where "
   + "it is — useful for local spellings, like リスボン or Lisboa.";
 const RENAME_REASON = "No text to rename in wallpaper mode.";
+
+// §2.4's fade rows. Invented wording: the fade was never a control before, so
+// §5 has no line for it. The help sentence says what the scrim is *for*, because
+// "Edge fade" on its own describes an effect rather than a reason to want one;
+// the reason is the one below it, in §4.7's shape -- a disabled control says in
+// words what would bring it back, not only in a tooltip.
+const FADE_HELP = "The soft scrim the title sits on, at the top and bottom edges.";
+const FADE_OFF_REASON = "Turn Edge fade on to adjust it.";
 
 // §4.6's downloading state. Invented wording, because nothing on the wire knows
 // that this browser has just asked for a family it has not seen resolved yet --
@@ -69,6 +88,43 @@ export function mountText(root) {
     el("option", { value: family, textContent: family })));
   const fontState = el("p", { id: "font-state", class: "help", "aria-live": "polite" });
 
+  /* -------------------------------------------------------------- the fade */
+
+  // A checkbox, not a segmented control: this is one thing that is on or off,
+  // and the three-option idiom next to it is what the title *position* uses.
+  const fadeToggle = el("input", {
+    id: "fade-enabled", type: "checkbox", "aria-describedby": "fade-help",
+    onchange: (event) => commit({ fade_enabled: event.target.checked }),
+  });
+  const fadeHeight = sliderPair({
+    id: "fade-height", label: "Height",
+    low: FADE_HEIGHT_MIN, high: FADE_HEIGHT_MAX,
+    ariaLabel: "Fade height as a percentage of standard",
+    caption: (v) => `${v}% of standard`,
+    onCommit: (v) => commit({ fade_height: v / 100 }),
+  });
+  const fadeOpacity = sliderPair({
+    id: "fade-opacity", label: "Opacity",
+    low: FADE_OPACITY_MIN, high: FADE_OPACITY_MAX,
+    ariaLabel: "Fade opacity percentage", caption: (v) => `${v}%`,
+    onCommit: (v) => commit({ fade_opacity: v / 100 }),
+  });
+  const fadeReason = el("p", { id: "fade-reason", class: "help", hidden: true,
+                               textContent: FADE_OFF_REASON });
+  // One node for the whole block, so wallpaper mode hides it in one place. The
+  // two pairs are *disabled* rather than hidden when the toggle is off (§4.7):
+  // what they hold is still what the fade will be when it comes back, and a
+  // control that vanishes takes its value out of sight with it.
+  const fadeBlock = el("div", { id: "fade-controls" }, [
+    el("div", { class: "toggle-row" }, [
+      fadeToggle,
+      el("label", { class: "field-label", for: "fade-enabled",
+                    textContent: "Edge fade" }),
+    ]),
+    el("p", { id: "fade-help", class: "help", textContent: FADE_HELP }),
+    ...fadeHeight.nodes, ...fadeOpacity.nodes, fadeReason,
+  ]);
+
   /* ------------------------------------------------------------- the names */
 
   const cityLabel = el("input", {
@@ -99,6 +155,7 @@ export function mountText(root) {
     positions.node, wallpaperHint,
     el("label", { class: "field-label", for: "font-select", textContent: "Font" }),
     fontSelect, customFont, fontState,
+    fadeBlock,
     disclosure,
   );
 
@@ -141,6 +198,20 @@ export function mountText(root) {
       node.disabled = wallpaper;
       node.title = wallpaper ? RENAME_REASON : "";
     });
+
+    // §2.4: wallpaper mode has no fade at all -- render.gradient_locations
+    // returns no edges without a text layout, whatever these three say -- so the
+    // whole block goes rather than sitting there disabled. It is the one control
+    // in this group whose *absence* is the honest state: there is nothing to
+    // turn on. Everything below reads the echo, never the checkbox's own memory.
+    fadeBlock.hidden = wallpaper;
+    fadeToggle.checked = s.fade_enabled;
+    const fadeOff = !s.fade_enabled;
+    fadeHeight.render(percent(s.fade_height));
+    fadeOpacity.render(percent(s.fade_opacity));
+    fadeHeight.disable(fadeOff, FADE_OFF_REASON);
+    fadeOpacity.disable(fadeOff, FADE_OFF_REASON);
+    fadeReason.hidden = !fadeOff;
 
     // §5: the placeholder is the name that would be printed if this were empty.
     cityLabel.placeholder = s.city || "Lisbon";

@@ -95,6 +95,64 @@ export function segmented({ id, label, options, onSelect }) {
   };
 }
 
+// A slider, a number input and a mono readout over one whole-number percentage.
+// Four of these exist -- logo width and opacity (§2.5), edge-fade height and
+// opacity (§2.4) -- and every one of them is a percentage the server stores as a
+// fraction. One implementation, for the same reason segmented() is one: the
+// half-typed-number rule below is subtle, and three more copies of it are three
+// more chances to leave it out.
+//
+// `caption(value)` writes the readout; `onCommit(value)` receives the percentage
+// and is what converts and posts it. Nothing here remembers the value -- render()
+// is called from the owning panel's pass, off the server's echo.
+export function sliderPair({ id, label, low, high, caption, ariaLabel, onCommit }) {
+  const bound = (value) => Math.min(high, Math.max(low, value));
+
+  const out = el("output", { id: `${id}-value`, class: "num" });
+  const range = el("input", { id, type: "range",
+                              min: String(low), max: String(high) });
+  const number = el("input", { id: `${id}-number`, class: "num", type: "number",
+                               min: String(low), max: String(high),
+                               "aria-label": ariaLabel });
+  const row = el("div", { class: "slider-row" }, [
+    el("label", { class: "field-label", for: id, textContent: label }), out,
+  ]);
+
+  const sync = (raw) => {
+    const value = bound(Math.round(Number(raw)));
+    range.value = String(value);
+    number.value = String(value);
+    setText(out, caption(value));
+    onCommit(value);
+  };
+  range.addEventListener("input", (event) => sync(event.target.value));
+  // On change, not input: a number field is half-typed for as long as it takes
+  // to type "40", and 4 is a size the poster would be re-rendered at.
+  number.addEventListener("change", (event) => {
+    if (event.target.value !== "") sync(event.target.value);
+  });
+
+  return {
+    nodes: [row, range, number],
+    range,
+    number,
+    render(value) {
+      const shown = bound(value);
+      setValue(range, shown);
+      setValue(number, shown);
+      setText(out, caption(shown));
+    },
+    // §4.7: a disabled control carries its reason, and it carries it on both
+    // halves -- the number input is the one a keyboard reaches first.
+    disable(off, reason = "") {
+      [range, number].forEach((node) => {
+        node.disabled = off;
+        node.title = off ? reason : "";
+      });
+    },
+  };
+}
+
 // A bold lead sentence followed by a body, which is the shape of every §5
 // message the server sends. Either half may be empty.
 export function message(title, body, className = "") {

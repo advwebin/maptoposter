@@ -67,7 +67,8 @@ def compensated_distance(dist, width_in, height_in) -> int:
     return round(dist * (max(height_in, width_in) / min(height_in, width_in)) / 4)
 
 
-def create_gradient_fade(ax, color, location="bottom", extent_frac=0.25, zorder=10):
+def create_gradient_fade(ax, color, location="bottom", extent_frac=0.25, zorder=10,
+                         opacity=1.0):
     """
     Fade the map into a flat color at the top or bottom edge of the axes.
 
@@ -77,6 +78,10 @@ def create_gradient_fade(ax, color, location="bottom", extent_frac=0.25, zorder=
         location: "bottom" or "top" edge
         extent_frac: Fraction of the axes height the fade covers
         zorder: Draw order; must sit above the map and below the text
+        opacity: Scales the ramp's maximum alpha, 0..1. The shape of the ramp is
+            unchanged -- it still runs linearly from the flat edge to nothing --
+            so a half-opacity fade is the same gradient seen through the map
+            rather than a differently-shaped one. 1.0 is the legacy fade.
     """
     vals = np.linspace(0, 1, 256).reshape(-1, 1)
     gradient = np.hstack((vals, vals))
@@ -88,11 +93,11 @@ def create_gradient_fade(ax, color, location="bottom", extent_frac=0.25, zorder=
     my_colors[:, 2] = rgb[2]
 
     if location == "bottom":
-        my_colors[:, 3] = np.linspace(1, 0, 256)
+        my_colors[:, 3] = np.linspace(opacity, 0, 256)
         extent_y_start = 0.0
         extent_y_end = extent_frac
     else:
-        my_colors[:, 3] = np.linspace(0, 1, 256)
+        my_colors[:, 3] = np.linspace(0, opacity, 256)
         extent_y_start = 1.0 - extent_frac
         extent_y_end = 1.0
 
@@ -218,7 +223,7 @@ def get_crop_limits(g_proj, center_lat_lon, fig, dist):
     )
 
 
-def gradient_locations(lay):
+def gradient_locations(lay, fade_enabled=True):
     """
     Edges that get a fade for a given text layout.
 
@@ -226,8 +231,13 @@ def gradient_locations(lay):
     the legacy look and the poster reads as unbalanced without it. The wallpaper
     case (text_position="none") gets no fade at all: with no text to sit on, the
     scrim has nothing to do.
+
+    `fade_enabled=False` is UX spec §2.4's Edge fade toggle turned off, and it
+    answers the same way: no edges, so no gradient artists are created at all
+    rather than transparent ones. The text block still renders — that is the
+    whole difference between switching the fade off and wallpaper mode.
     """
-    return () if lay is None else ("bottom", "top")
+    return () if lay is None or not fade_enabled else ("bottom", "top")
 
 
 def _font(font_path, size, fallback_weight="normal"):
@@ -276,6 +286,12 @@ class RenderOptions:
     text_position: str = "bottom"
     logo: LogoSpec | None = None
     fonts: dict | None = None
+    # UX spec §2.4's Edge fade. The three defaults are the legacy fade exactly:
+    # both edges, the 4 in extent, full alpha. Nothing here applies in wallpaper
+    # mode -- see gradient_locations.
+    fade_enabled: bool = True
+    fade_height: float = 1.0
+    fade_opacity: float = 1.0
 
 
 def _empty_map_frame(ax, width_in, height_in, dist):
@@ -349,13 +365,15 @@ def render_poster_figure(
         ax.set_xlim(crop_xlim)
         ax.set_ylim(crop_ylim)
 
-    lay = compute_text_layout(width, height, options.text_position)
+    lay = compute_text_layout(width, height, options.text_position,
+                              fade_height=options.fade_height)
     fonts = options.fonts
 
     # Layer 3: gradients (see gradient_locations for which edges and why)
-    for edge in gradient_locations(lay):
+    for edge in gradient_locations(lay, options.fade_enabled):
         create_gradient_fade(ax, theme["gradient_color"], location=edge,
-                             extent_frac=lay.gradient_frac, zorder=10)
+                             extent_frac=lay.gradient_frac, zorder=10,
+                             opacity=options.fade_opacity)
 
     if lay is not None:
         font_path_bold = fonts["bold"] if fonts else None
@@ -458,6 +476,9 @@ def create_poster(
     display_country=None,
     country_label=None,
     fonts=None,
+    fade_enabled=True,
+    fade_height=1.0,
+    fade_opacity=1.0,
 ) -> None:
     """
     Generate a complete map poster with roads, water, parks, and typography.
@@ -482,6 +503,9 @@ def create_poster(
         display_country: Optional override for the country text on the poster
         country_label: Legacy override for the country text (lower priority)
         fonts: Dict with 'light', 'regular', 'bold' font paths, or None
+        fade_enabled: Draw the edge gradients at all (--no-fade turns them off)
+        fade_height: Multiplier on the standard 4 in fade extent, 0.25-2.0
+        fade_opacity: Scale on the fade's maximum alpha, 0.0-1.0
 
     Raises:
         RuntimeError: If street network data cannot be retrieved
@@ -507,6 +531,8 @@ def create_poster(
             theme=theme, size=size, dist=dist,
             display_city=display_city, display_country=display_country,
             text_position=text_position, logo=logo, fonts=fonts,
+            fade_enabled=fade_enabled, fade_height=fade_height,
+            fade_opacity=fade_opacity,
         ),
     )
     try:

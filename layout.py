@@ -39,11 +39,17 @@ class TextLayout:
     at_top: bool
 
 
-def compute_text_layout(width_in, height_in, position="bottom"):
+def compute_text_layout(width_in, height_in, position="bottom", fade_height=1.0):
     """Axes-fraction y positions for the text block, or None when position is 'none'.
 
     Metrics are defined in physical inches (scaled by min(w, h)/12) so the
     block keeps its size in landscape and non-16in-tall posters.
+
+    `fade_height` scales the gradient extent only (UX spec §2.4's Height
+    control, 0.25-2.0). Nothing in the text block moves with it: the four y
+    positions above are absolute inch metrics, and `gradient_frac` is consumed
+    by exactly one caller -- render.create_gradient_fade's `extent_frac` -- so a
+    taller scrim slides under the same title rather than pushing it anywhere.
     """
     if position == "none":
         return None
@@ -57,9 +63,12 @@ def compute_text_layout(width_in, height_in, position="bottom"):
         "country": _COUNTRY_Y_IN * unit,
         "coords": _COORDS_Y_IN * unit,
     }
-    # = 4*min(w, h)/(12*h), i.e. exactly 1/3 when h <= w and strictly
-    # less when h > w, so no artificial upper cap is needed.
-    gradient_frac = _GRADIENT_EXTENT_IN * unit / height_in
+    # = 4*min(w, h)/(12*h), i.e. exactly 1/3 when h <= w and strictly less when
+    # h > w -- so at the standard extent no artificial upper cap is needed.
+    # A fade_height above 1 is deliberately allowed past that third, and past
+    # the half where the two edges begin to overlap: the control is asking for a
+    # taller scrim, and silently refusing to give one is the control lying.
+    gradient_frac = _GRADIENT_EXTENT_IN * fade_height * unit / height_in
 
     if position == "bottom":
         fracs = {k: v / height_in for k, v in inches.items()}

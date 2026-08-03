@@ -54,6 +54,46 @@ def test_gradient_bounded_by_third():
     assert portrait.gradient_frac < 1 / 3
 
 
+def test_fade_height_defaults_to_the_legacy_extent():
+    # The multiplier is applied to _GRADIENT_EXTENT_IN, so 1.0 has to be bit-for-bit
+    # what shipped -- this is the pin on "defaults render today's poster".
+    assert (compute_text_layout(12, 16, "bottom").gradient_frac
+            == compute_text_layout(12, 16, "bottom", fade_height=1.0).gradient_frac)
+    assert compute_text_layout(12, 16, "bottom", fade_height=1.0).gradient_frac == 0.25
+
+
+@pytest.mark.parametrize("fade_height,expected", [
+    (0.25, 0.0625),
+    (0.5, 0.125),
+    (1.0, 0.25),
+    (2.0, 0.5),
+])
+def test_fade_height_scales_the_gradient_extent(fade_height, expected):
+    lay = compute_text_layout(12, 16, "bottom", fade_height=fade_height)
+    assert lay.gradient_frac == pytest.approx(expected)
+
+
+def test_fade_height_moves_nothing_in_the_text_block():
+    # The four y positions are absolute inch metrics; only the scrim scales. A
+    # taller fade slides *under* the title rather than pushing it anywhere.
+    standard = compute_text_layout(12, 16, "bottom")
+    tall = compute_text_layout(12, 16, "bottom", fade_height=2.0)
+    assert (tall.title_y, tall.divider_y, tall.country_y, tall.coords_y) == (
+        standard.title_y, standard.divider_y, standard.country_y, standard.coords_y)
+    assert tall.gradient_frac > standard.gradient_frac
+
+
+def test_fade_height_is_allowed_past_the_third():
+    # The cap-free note on gradient_frac holds at the standard extent only. A
+    # user asking for 200% on a banner gets 2/3, not a silently withheld third.
+    banner = compute_text_layout(19.2, 3.6, "bottom", fade_height=2.0)
+    assert banner.gradient_frac == pytest.approx(2 / 3)
+
+
+def test_fade_height_is_ignored_in_wallpaper_mode():
+    assert compute_text_layout(12, 16, "none", fade_height=2.0) is None
+
+
 def test_unknown_position_raises():
     with pytest.raises(ValueError, match="bottom, top, or none"):
         compute_text_layout(12, 16, "middle")

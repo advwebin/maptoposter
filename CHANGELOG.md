@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   theme swatches derived from the theme JSON, and a placeholder poster that lets you choose
   a theme and a size before any city is downloaded. FastAPI + vanilla ES modules, no build
   step, binds 127.0.0.1 only
+- **Edge fade is adjustable** - the gradient scrims were fixed for the life of the CLI:
+  always on, always a 4 in extent, always full alpha. They are the difference between a
+  legible title and a title lying across a motorway junction — and on a sparse coastal
+  poster, a smudge. Now `--no-fade`, `--fade-height PCT` (25–200, default 100) and
+  `--fade-opacity PCT` (0–100, default 100), with the same three controls in Studio's Text
+  group. The defaults render the previous poster exactly; wallpaper mode
+  (`--text-position none`) still has no fade at all, whatever the three are set to
 - **Render pipeline split** - `render_poster_figure(data, options)` and
   `save_figure(fig, target, …)`; `create_poster` is an unchanged wrapper over them
 - **Progress callbacks** - `progress.emit` plus optional `progress=` on `get_coordinates`,

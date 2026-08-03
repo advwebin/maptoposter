@@ -43,6 +43,11 @@ FETCH_RADIUS_MAX_M = 13334
 DEFAULT_THEME = "terracotta"
 DEFAULT_LOGO_POSITION = "above-title"
 
+# §2.4's Edge fade. Multipliers, not metrics: 1.0 is layout._GRADIENT_EXTENT_IN
+# and the legacy full-alpha ramp, so the defaults render exactly what shipped.
+FADE_HEIGHT_MIN = 0.25
+FADE_HEIGHT_MAX = 2.0
+
 TEXT_POSITIONS = ("bottom", "top", "none")
 NETWORK_TYPES = ("all", "drive", "bike", "walk")
 FORMATS = ("png", "svg", "pdf")
@@ -54,6 +59,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "preset": "a3", "pixels_w": None, "pixels_h": None,
     "width_in": None, "height_in": None, "dpi": DEFAULT_DPI, "orientation": None,
     "theme": DEFAULT_THEME, "text_position": "bottom", "font_family": None,
+    "fade_enabled": True, "fade_height": 1.0, "fade_opacity": 1.0,
     "display_city": None, "display_country": None,
     "logo_position": DEFAULT_LOGO_POSITION, "logo_size": 0.12, "logo_opacity": 1.0,
     "format": "png",
@@ -145,6 +151,9 @@ class Settings:
     theme: str = "terracotta"
     text_position: str = "bottom"
     font_family: str | None = None
+    fade_enabled: bool = True
+    fade_height: float = 1.0
+    fade_opacity: float = 1.0
     display_city: str | None = None
     display_country: str | None = None
     logo_position: str = "above-title"
@@ -179,6 +188,15 @@ class Settings:
             theme=_theme_choice(merged["theme"]),
             text_position=_choice(merged["text_position"], TEXT_POSITIONS, "bottom"),
             font_family=_opt_str(merged["font_family"]),
+            # §2.4's three fade fields are render-only: none of them is in
+            # place_key or fetch_radius, so changing one can never make the map
+            # stale. bool() rather than a check -- like every other coercion
+            # here it degrades instead of raising, and the panel sends a real
+            # boolean; a hand-edited one is simply read for its truthiness.
+            fade_enabled=bool(merged["fade_enabled"]),
+            fade_height=_clamp(_float_or(merged["fade_height"], 1.0),
+                               FADE_HEIGHT_MIN, FADE_HEIGHT_MAX),
+            fade_opacity=_clamp(_float_or(merged["fade_opacity"], 1.0), 0.0, 1.0),
             display_city=_opt_str(merged["display_city"]),
             display_country=_opt_str(merged["display_country"]),
             # layout.compute_logo_box raises on an unknown anchor, so an unchecked

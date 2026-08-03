@@ -81,6 +81,9 @@ python create_map_poster.py --city <city> --country <country> [options]
 | **OPTIONAL:** `--network-type` | | OSM network to fetch: `all`, `drive`, `bike`, `walk` (drive is much faster for large cities) | all |
 | **OPTIONAL:** `--preview` | | Fast low-resolution draft at 96 DPI, PNG only | |
 | **OPTIONAL:** `--text-position` | | Text block position: `bottom`, `top`, `none` | bottom |
+| **OPTIONAL:** `--no-fade` | | Draw no edge gradients | fade on |
+| **OPTIONAL:** `--fade-height` | | Fade height as a percentage of standard, 25-200 | 100 |
+| **OPTIONAL:** `--fade-opacity` | | Fade strength as a percentage, 0-100 | 100 |
 | **OPTIONAL:** `--width` | `-W` | Image width in inches (ignored when `--preset`/`--pixels` is given) | 12 (max: 20) |
 | **OPTIONAL:** `--height` | `-H` | Image height in inches (ignored when `--preset`/`--pixels` is given) | 16 (max: 20) |
 | **OPTIONAL:** `--preset` | `-p` | Named output size — see [Output Size & Resolution](#output-size--resolution) | |
@@ -196,6 +199,29 @@ credit is required.
 ```bash
 # 4K wallpaper, no typography
 python create_map_poster.py -c "Oslo" -C "Norway" --preset 4k --text-position none -t nordic_light
+```
+
+### Edge Fade
+
+The gradients that fade the map into the theme's `gradient_color` at the top and bottom edges
+are what keep the title readable over a dense city — and what smudges a sparse coastal one.
+Three flags control them:
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--no-fade` | Draw no gradients at all. The text block still prints — that is the difference between this and `--text-position none` | fade on |
+| `--fade-height` | Percentage of the standard extent (4 in at the 12 in reference side), 25-200 | 100 |
+| `--fade-opacity` | Percentage of full strength, 0-100. The ramp stays linear; only its maximum alpha scales | 100 |
+
+The defaults are the fade every previous version drew, so leaving all three alone renders
+exactly the poster it always did. In wallpaper mode there is no fade whatever they are set to.
+
+```bash
+# A tall, gentle scrim for a busy city
+python create_map_poster.py -c "Tokyo" -C "Japan" --fade-height 150 --fade-opacity 70
+
+# Nothing over the map at all, but keep the title
+python create_map_poster.py -c "Reykjavik" -C "Iceland" --no-fade
 ```
 
 ### Usage Examples
@@ -542,7 +568,7 @@ city in the UI that you had previously rendered from the CLI.
 ```text
 z=12   Logo overlay (its own inset axes)
 z=11   Text labels (city, country, coords, attribution)
-z=10   Gradient fades (skipped entirely for --text-position none)
+z=10   Gradient fades (skipped for --text-position none or --no-fade)
 z=2    Roads (matplotlib default, via ox.plot_graph)
 z=0.8  Parks (green polygons)
 z=0.5  Water (blue polygons)
@@ -615,6 +641,9 @@ y=0.02  Attribution (bottom-right, always drawn)
 
 With `--text-position top` the same stack is mirrored to the top edge, title topmost. With
 `--text-position none` the layout is `None` and no text block (and no gradient) is drawn.
+`--fade-height` scales the 4 in gradient extent before `gradient_frac` is computed; nothing in
+the text block moves with it, because the four y positions are absolute inch metrics and
+`gradient_frac` has exactly one consumer — `create_gradient_fade`'s `extent_frac`.
 
 ### Useful OSMnx Patterns
 

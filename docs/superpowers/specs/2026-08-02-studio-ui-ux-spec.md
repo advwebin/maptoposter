@@ -335,9 +335,46 @@ for the motorways"). Do not paraphrase them. `→ comprehensive`
 | Text position | `--text-position` | Segmented: `Bottom` / `Top` / `None`. `None` shows §5's hint, verbatim: `Wallpaper mode — the map fills the whole poster.` | P | Bottom |
 | Font family | `--font-family` | Select: `Roboto (bundled)` + ~10 curated Google families known to pair well and to cover non-Latin scripts (Inter, Playfair Display, Libre Baskerville, Space Grotesk, DM Sans, Cormorant Garamond, IBM Plex Sans, Noto Sans JP, Noto Sans KR, Noto Sans Arabic) + `Custom family name…` | P / D | Roboto |
 | Custom family | `--font-family` | `Custom family name…` reveals a text input, placeholder `e.g. Josefin Sans` | D | — |
+| Edge fade | `--no-fade` | Checkbox `Edge fade`, with one line of help under it | P | on |
+| Fade height | `--fade-height` | Slider + paired mono number, 25–200, readout `{n}% of standard` | P | **100%** |
+| Fade opacity | `--fade-opacity` | Slider + paired mono number, 0–100, readout `{n}%` | P | **100%** |
 | Display city | `--display-city -dc` | Disclosure "Rename the labels" → text input, placeholder = the entered city | D | — |
 | Display country | `--display-country -dC` | Same disclosure, second input | D | — |
 | Country label | `--country-label` | — | — | not exposed (§8) |
+
+**The fade is three controls, not one.** The gradient scrims were fixed for the
+whole life of the CLI — always on, always the 4 in extent, always full alpha —
+and they are the difference between a legible title and a title lying across a
+motorway junction. On a sparse coastal poster the same scrim is a smudge. So:
+a toggle, a height (a multiplier on `layout._GRADIENT_EXTENT_IN`, 0.25–2.0) and
+an opacity (a scale on the ramp's maximum alpha; the ramp stays linear, so a
+weaker fade is the same gradient seen through the map rather than a different
+curve). **The three defaults — on, 100%, 100% — reproduce the shipped poster
+exactly**, which is the whole licence for adding them to a released renderer.
+
+Height above 100% is deliberately allowed past the third that `gradient_frac`
+otherwise never exceeds, and past the half where the two edges start to overlap.
+A control that accepts 200% and quietly gives a third is a control that lies.
+
+Switching the fade off is **not** wallpaper mode: `gradient_locations` returns
+no edges either way, but the title block still prints. That is why the toggle
+lives here rather than being folded into `None`.
+
+With `None` selected the whole fade block is **hidden**, not disabled — the
+§2.4 ruling above stands, wallpaper mode has no fade whatever these three say,
+and there is nothing to switch on. With the fade merely *off*, the two sliders
+are **disabled and still visible**: what they hold is what the fade will be when
+it comes back, and a control that vanishes takes its value out of sight with it.
+Per §4.7 they carry the reason in words as well as in a tooltip:
+
+> Turn Edge fade on to adjust it.
+
+And one line of help under the checkbox, so "Edge fade" names a purpose rather
+than only an effect:
+
+> The soft scrim the title sits on, at the top and bottom edges.
+
+`→ comprehensive`
 
 **What wallpaper mode actually removes.** `None` drops the whole title block —
 title, divider rule, country line, coordinate line — *and* the gradient scrims:
