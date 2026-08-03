@@ -254,8 +254,7 @@ control here follows — each control is clamped to its own bounds — and the
 readout, not the slider, is what says how large the area is.
 
 A distance past the slider raises an advisory in the help row under the Area
-control (invented copy, `ui.copy.HUGE_AREA`, listed in §5's *Added during
-implementation*):
+control (invented copy, `ui.copy.HUGE_AREA`, listed in §5's *Notices*, marked †):
 
 > **Beyond the slider's range.** Above 30 km the download is far larger —
 > expect minutes rather than seconds, and OpenStreetMap may refuse the request

@@ -56,8 +56,8 @@ MAX_INCHES_PER_SIDE = 20.0
 # outer edges render blank: fetched less than the frame shows.
 #
 # Aspects *wider* than 16:9 are the one documented exception -- 12000x100 px is
-# inside every other cap and would otherwise compute a 900 km radius and hand it
-# straight to Overpass. Those posters get a fetch that is cropped rather than
+# inside every other cap and would otherwise compute a ~3,000 km radius and hand
+# it straight to Overpass. Those posters get a fetch that is cropped rather than
 # country-sized: the extreme edges of the frame run out of roads before the
 # download runs out of patience.
 FETCH_RADIUS_MAX_M = math.ceil(

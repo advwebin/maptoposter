@@ -140,6 +140,24 @@ def test_render_options_carry_the_raw_user_distance(session):
     assert session.render_options(preview=False).dist == 9000
 
 
+def test_the_fade_settings_reach_the_render_options(session):
+    """
+    §2.4's three fade fields cross the settings -> RenderOptions seam.
+
+    Nothing else in the suite watches this crossing: the render tests build
+    RenderOptions directly and the settings tests stop at the echo, so dropping
+    the three lines in render_options leaves every one of them green while all
+    three Studio controls go silently inert -- the panel posts, the echo agrees,
+    and the poster never changes.
+    """
+    session.apply_settings({**DEFAULT_SETTINGS, "fade_enabled": False,
+                            "fade_height": 2.0, "fade_opacity": 0.3})
+    for preview in (True, False):
+        options = session.render_options(preview=preview)
+        assert (options.fade_enabled, options.fade_height,
+                options.fade_opacity) == (False, 2.0, 0.3)
+
+
 def test_only_the_preview_takes_the_exact_pixel_path(session):
     """Task 16's drag maths needs preview pixels to map 1:1 onto figure fractions."""
     session.apply_settings({**DEFAULT_SETTINGS, "preset": None,
