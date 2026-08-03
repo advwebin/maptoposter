@@ -25,6 +25,11 @@ DEFAULT_PORT = 8765
 # the cities in the cache, so pin the Host header before uploads land.
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
+# Every preview answer is a snapshot of settings that have already moved on --
+# the 409 and the 500 as much as the image. A cached 409 would strand the panel
+# on "a newer render is coming" for a render that already finished.
+NO_STORE = {"Cache-Control": "no-store"}
+
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -99,14 +104,15 @@ def create_app() -> FastAPI:
         job = session.renders.submit(session.preview_png, droppable=True)
         job.wait()
         if job.dropped:
-            return JSONResponse({"kind": "superseded"}, status_code=409)
+            return JSONResponse({"kind": "superseded"}, status_code=409,
+                                headers=NO_STORE)
         if job.error is not None:
             return JSONResponse({"kind": "render",
                                  **copy.formatted(copy.RENDER_FAIL,
                                                   detail=str(job.error))},
-                                status_code=500)
+                                status_code=500, headers=NO_STORE)
         return Response(content=job.result, media_type="image/png",
-                        headers={"Cache-Control": "no-store"})
+                        headers=NO_STORE)
 
     @app.get("/api/events")
     def events() -> StreamingResponse:

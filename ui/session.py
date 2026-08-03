@@ -425,8 +425,12 @@ class StudioSession:
         around the call rather than only around the figure it hands back.
 
         Diffing the global registry is only sound because every figure in this
-        process is made on the render worker (see RenderQueue).
+        process is made on the render worker, so that is checked rather than
+        assumed: off the worker the sweep would close another thread's figure,
+        and pyplot would be racing anyway.
         """
+        assert threading.get_ident() == self.renders.worker_ident, \
+            "matplotlib work must run on the render worker"
         existing = set(plt.get_fignums())
         try:
             yield render_poster_figure(self.render_data(), options,

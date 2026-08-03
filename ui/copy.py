@@ -6,9 +6,23 @@ sentence. Do not paraphrase, do not add exclamation marks, do not add "Please".
 """
 
 
+class _Blanks(dict):
+    """A mapping whose missing keys render empty instead of raising."""
+
+    def __missing__(self, key):
+        return ""
+
+
 def formatted(message: dict, **fields) -> dict:
-    """Fill a message template's placeholders, returning a fresh dict."""
-    return {key: value.format(**fields) for key, value in message.items()}
+    """
+    Fill a message template's placeholders, returning a fresh dict.
+
+    A field the caller did not supply renders empty rather than raising. Every
+    one of these builders sits on an error path, and a KeyError here would turn
+    a handled failure into an unhandled one: a gap in a sentence is something
+    the user can still act on, a 500 raised inside the 500 handler is not.
+    """
+    return {key: value.format_map(_Blanks(fields)) for key, value in message.items()}
 
 
 GEOCODE_FAIL = {

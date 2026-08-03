@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from ui import copy
 from ui import session as session_module
 from ui.renderqueue import RenderQueue
 from ui.server import create_app
@@ -155,8 +156,27 @@ def test_render_data_is_the_placeholder_frame_until_a_city_loads(session, tiny_g
     assert session.render_data() is session.data
 
 
+def test_rendering_off_the_worker_thread_is_refused(session):
+    """
+    The invariant the whole design rests on, checked rather than assumed.
+
+    _figure closes by diffing pyplot's global figure registry, which only
+    identifies *its own* figure while one thread makes them. This is also why
+    every test below reaches preview_png through the queue.
+    """
+    with pytest.raises(AssertionError, match="render worker"):
+        session.preview_png()
+
+
+def _rendered(session, timeout=10):
+    """Run preview_png where it belongs -- on the render worker -- and settle."""
+    job = session.renders.submit(session.preview_png)
+    assert job.wait(timeout) is True
+    return job
+
+
 def test_preview_publishes_the_render_and_save_stages(session):
-    session.preview_png()
+    assert _rendered(session).error is None
     events = [name for name, _ in session.events.history()]
     assert "render_start" in events and "save_start" in events
 
@@ -168,8 +188,8 @@ def test_a_failed_save_still_closes_the_figure(session, monkeypatch):
 
     monkeypatch.setattr(session_module, "save_figure", boom)
     before = plt.get_fignums()
-    with pytest.raises(RuntimeError):
-        session.preview_png()
+    job = _rendered(session)
+    assert isinstance(job.error, RuntimeError)
     assert plt.get_fignums() == before
 
 
@@ -182,8 +202,8 @@ def test_a_render_that_raises_part_way_leaks_no_figure(session, monkeypatch):
 
     monkeypatch.setattr(session_module, "render_poster_figure", half_render)
     before = plt.get_fignums()
-    with pytest.raises(RuntimeError):
-        session.preview_png()
+    job = _rendered(session)
+    assert isinstance(job.error, RuntimeError)
     assert plt.get_fignums() == before
 
 
@@ -254,6 +274,12 @@ def test_no_logo_means_no_spec(session):
 # -- the endpoint --------------------------------------------------------
 
 
+def test_a_message_missing_a_field_renders_blank_rather_than_raising():
+    """A KeyError inside the 500 builder would be a 500 raised by the 500."""
+    assert copy.formatted(copy.RENDER_FAIL) == {
+        "title": "Couldn't draw the poster.", "body": ""}
+
+
 def test_preview_renders_the_placeholder_before_any_city_is_loaded():
     app = create_app()
     with TestClient(app, base_url=BASE_URL) as client:
@@ -263,6 +289,10 @@ def test_preview_renders_the_placeholder_before_any_city_is_loaded():
     assert response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "no-store"
     assert response.content[:8] == PNG_MAGIC
+    # A4 is 2480x3508 px at 300 DPI, so 8.2667 x 11.6933 in, so 793.6 x 1122.56
+    # px at PREVIEW_DPI. matplotlib truncates -- Task 16 must scale by the size
+    # the image actually came back with and never recompute it from settings.
+    assert Image.open(io.BytesIO(response.content)).size == (793, 1122)
 
 
 def test_preview_uses_preview_dpi_and_exact_pixels():
@@ -314,8 +344,13 @@ def test_a_superseded_preview_request_answers_409(monkeypatch):
     with TestClient(app, base_url=BASE_URL) as client:
         client.post("/api/settings", json=DEFAULT_SETTINGS)
         blocked = []
-        thread = threading.Thread(
-            target=lambda: blocked.append(client.post("/api/preview").status_code))
+
+        def supersede_me():
+            response = client.post("/api/preview")
+            blocked.append((response.status_code,
+                            response.headers.get("cache-control")))
+
+        thread = threading.Thread(target=supersede_me)
         thread.start()
         assert submitted.acquire(timeout=10)
         second = threading.Thread(target=lambda: client.post("/api/preview"))
@@ -324,7 +359,7 @@ def test_a_superseded_preview_request_answers_409(monkeypatch):
         gate.set()
         thread.join(10)
         second.join(10)
-    assert blocked == [409]
+    assert blocked == [(409, "no-store")]
 
 
 def test_a_render_failure_answers_500_with_the_reason(monkeypatch):
@@ -337,6 +372,7 @@ def test_a_render_failure_answers_500_with_the_reason(monkeypatch):
         client.post("/api/settings", json=DEFAULT_SETTINGS)
         response = client.post("/api/preview")
     assert response.status_code == 500
+    assert response.headers["cache-control"] == "no-store"
     assert response.json()["kind"] == "render"
     assert "no such font file" in response.json()["body"]
 

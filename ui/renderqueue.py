@@ -53,6 +53,17 @@ class RenderQueue:
         self._thread = threading.Thread(target=self._run, daemon=True, name="render")
         self._thread.start()
 
+    @property
+    def worker_ident(self) -> int | None:
+        """
+        The worker thread's id.
+
+        Exposed so the code that touches pyplot can prove it is running here
+        rather than trusting that it was submitted correctly -- the whole
+        thread-safety argument rests on that being true.
+        """
+        return self._thread.ident
+
     def submit(self, fn: Callable[[], object], *, droppable: bool = False) -> RenderJob:
         job = RenderJob(fn)
         with self._condition:
