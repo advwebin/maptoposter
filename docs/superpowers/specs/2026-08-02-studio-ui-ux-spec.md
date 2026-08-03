@@ -213,7 +213,7 @@ Every CLI capability, its control, its tier, its default. Tier is
 |---|---|---|---|---|
 | City | `--city -c` | Text input, required | P | empty |
 | Country | `--country -C` | Text input, required | P | empty |
-| Area radius | `--distance -d` | Slider 1,000–30,000 m step 500, paired mono number input, tick labels at 5/10/15/20/25 km, live zone caption | P | **18,000 m** |
+| Area radius | `--distance -d` | Slider 1,000–30,000 m step 500, paired mono number input accepting **1,000–100,000 m**, tick labels at 5/10/15/20/25 km, live zone caption | P | **18,000 m** |
 | Latitude / Longitude | `--latitude --longitude` | Disclosure "Set coordinates manually" → two text inputs accepting decimal or DMS (`lat_lon_parser.parse` handles both). When filled, geocoding is skipped and the city/country fields are visibly demoted to "label only" | D | empty |
 | Road network | `--network-type` | Disclosure "Choose which roads to include" → segmented: All / Driving / Cycling / Walking | D | All |
 
@@ -239,6 +239,39 @@ One tap applies it. Dismissible; stays dismissed for the session.
 `→ both` — the newcomer gets an escape hatch, the expert keeps the default.
 *Flag for the team: if telemetry ever shows first-load abandonment, revisit the
 default itself.*
+
+**The slider stops at 30 km; the number input does not.** The two controls over
+this one value no longer share a range. The slider keeps 1–30 km — its ticks,
+its step and its feel are calibrated for that span, and stretching it to 100 km
+would make every ordinary city a thumb-width apart. The paired number input
+accepts **1,000–100,000 m**, because it is the control of record for anyone who
+already knows the number they want, and refusing to type 50,000 into it was a
+cap on the poster rather than on the widget. `→ expert`
+
+Above 30,000 the slider **pins at its maximum** while the number input and the
+`{n} m` readout carry the true value. That is the same rule every other paired
+control here follows — each control is clamped to its own bounds — and the
+readout, not the slider, is what says how large the area is.
+
+A distance past the slider raises an advisory in the help row under the Area
+control (invented copy, `ui.copy.HUGE_AREA`, listed in §5's *Added during
+implementation*):
+
+> **Beyond the slider's range.** Above 30 km the download is far larger —
+> expect minutes rather than seconds, and OpenStreetMap may refuse the request
+> outright.
+
+An advisory, not a nudge: it has no one-tap remedy to offer, and someone who
+typed 50,000 has already said what they want. The large-area nudge above still
+appears alongside it — they say different things, and they appear in different
+places. Nothing else changes network-side: `distance` was always in `place_key`,
+so `needs_fetch` already flags it, and `MAX_FETCH_WORKERS` stays 2.
+
+**The fetch radius has to keep up.** `ui.settings.FETCH_RADIUS_MAX_M` is
+computed from `MAX_MANUAL_DISTANCE_M` rather than typed, because the invariant
+it exists to hold — the fetch always covers what `get_crop_limits` crops to —
+is what stops a poster rendering with blank outer edges. See the design doc's
+over-fetch note.
 
 ### 2.2 Size
 
@@ -1145,6 +1178,15 @@ Why each one exists, since none of them is a wording choice:
 | JPEG logo | JPEGs have no transparency — the logo will sit on a solid rectangle. Export a PNG for a clean edge. |
 | Logo anchor moved | Moved to bottom left — "Above title" needs the title at the bottom. |
 | Stale map data | Showing Lisbon at 18 km. Your changes need a new download. |
+| Area past the slider † | **Beyond the slider's range.** Above 30 km the download is far larger — expect minutes rather than seconds, and OpenStreetMap may refuse the request outright. |
+
+† *Added during implementation* (`ui.copy.HUGE_AREA`), on the same terms as the
+ten errors above: `ui/copy.py` is the source of truth and a change to the
+wording is a change to that module, echoed back here. The drafted Area control
+stopped at the slider's 30 km, so nothing here contemplated a number typed past
+it. The large-area nudge does not cover it — that one offers a *fix* (switch to
+Driving roads) for a download that is merely big, and above 30 km the honest
+thing to say is how long it will take and that Overpass may not do it at all.
 
 ### Tooltips
 

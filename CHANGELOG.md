@@ -44,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   theme swatches derived from the theme JSON, and a placeholder poster that lets you choose
   a theme and a size before any city is downloaded. FastAPI + vanilla ES modules, no build
   step, binds 127.0.0.1 only
+- **Studio accepts areas past the 30 km slider** - the Area slider keeps its calibrated
+  1-30 km range, but the number input beside it now takes up to 100,000 m and validation
+  clamps there instead of silently snapping back to 30,000. Past 30 km the slider pins at
+  its maximum while the number and the readout carry the real value, and an advisory says
+  the download will take minutes and may be refused. The over-fetch cap
+  (`ui.settings.FETCH_RADIUS_MAX_M`, now 44,445 m) is computed from that ceiling rather than
+  typed, so the fetch always covers what the render crops to. The CLI's `--distance` never
+  had a cap and is unchanged
 - **Edge fade is adjustable** - the gradient scrims were fixed for the life of the CLI:
   always on, always a 4 in extent, always full alpha. They are the difference between a
   legible title and a title lying across a motorway junction — and on a sparse coastal

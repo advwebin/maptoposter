@@ -391,7 +391,11 @@ the same `posters/` folder, and shares the same `cache/`.
 
 - **One box owns the slow part.** Every input that invalidates the OpenStreetMap download
   lives in the Map data card with `Load city` at its foot. Everything outside it — size,
-  theme, text, logo — is instant and never touches the network.
+  theme, text, logo, edge fade — is instant and never touches the network.
+- **The Area slider stops at 30 km; the number beside it goes to 100.** The slider keeps the
+  range its ticks are calibrated for; type a bigger number if you know the one you want. Past
+  30 km the slider pins at its top, the readout shows the real value, and an advisory warns
+  that the download takes minutes and may be refused.
 - **Themes and sizes work before you load anything.** The empty state renders a real
   poster: real typography, real theme colours, real aspect ratio, no invented roads.
 - **26 paint chips, not 26 renders.** Swatches are drawn from the theme JSON, so switching

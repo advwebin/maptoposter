@@ -516,6 +516,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 
 #distance-number { margin-top: var(--space-2); }
 #distance-caption { margin-top: var(--space-2); }
+/* §2.1's advisory for a distance typed past the slider. A help row rather than
+   a notice card: it has nothing to offer, only something to say. */
+#huge-area-advisory { margin-top: var(--space-2); }
+#huge-area-advisory > strong { color: var(--text); }
 
 /* Three of these: roads, size units, title block. One rule, because a segmented
    control that looks different in one group reads as a different control. */

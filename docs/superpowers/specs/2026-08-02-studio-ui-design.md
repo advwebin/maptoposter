@@ -149,6 +149,30 @@ crops locally for every narrower aspect. Cost: ~78% more fetched area on first l
 size, orientation, and pixel changes never touch the network. UI-created cache entries carry
 the 16:9-compensated key; existing CLI cache entries refetch once from the UI.
 
+**The over-fetch is capped, and the cap is derived rather than typed.**
+`fetch_radius` never returns more than `FETCH_RADIUS_MAX_M`, which is
+`ceil(MAX_MANUAL_DISTANCE_M × 16/9 ÷ 4)` = **44,445 m** — the largest distance the Area
+number input accepts (100,000 m, UX spec §2.1), at the widest over-fetch aspect. The
+invariant it exists to hold is:
+
+> for every accepted distance and every size at most as wide as 16:9,
+> `fetch_radius(s, size) >= compensated_distance(s.distance, w, h)`
+>
+> — the fetch always covers what `get_crop_limits` will crop to.
+
+It holds because `compensated_distance` is monotone in both the distance and the aspect, so
+the widest over-fetch of the largest legal distance bounds every one of them, and `ceil()`
+keeps the bound on the right side of `compensated_distance`'s `round()`. **A cap below what
+the accepted distance implies renders the poster's outer edges blank** — fetched less than
+the frame shows — which is why the constant is computed from `MAX_MANUAL_DISTANCE_M` in the
+same module rather than written down beside it, and why the invariant is pinned across the
+whole preset table rather than at one point.
+
+Aspects *wider* than 16:9 are the one documented exception: `12000x100 px` is inside every
+other cap and would otherwise compute a ~3,000 km radius and hand it straight to Overpass.
+Those posters get a fetch that is cropped rather than country-sized — the extreme edges of
+the frame run out of roads before the download runs out of patience.
+
 **Staleness is server-truth.** The client never hardcodes which fields are network-affecting.
 Every settings diff returns a server-computed `needs_fetch` flag; the client renders the
 stale banner, dirty dot, and `Load city` → `Update map` relabel from that flag alone

@@ -8,7 +8,8 @@ import { beginLoad } from "./stage.js";
 import { pushSettings, store } from "./app.js";
 
 const MIN_DISTANCE = 1000;              // ui.settings.MIN_DISTANCE_M
-const MAX_DISTANCE = 30000;             // ui.settings.MAX_DISTANCE_M
+const MAX_DISTANCE = 30000;             // ui.settings.MAX_DISTANCE_M -- the SLIDER's max
+const MAX_MANUAL_DISTANCE = 100000;     // ui.settings.MAX_MANUAL_DISTANCE_M
 const DISTANCE_STEP = 500;
 const TICKS = [5000, 10000, 15000, 20000, 25000];
 const NETWORKS = [["all", "All"], ["drive", "Driving"], ["bike", "Cycling"],
@@ -32,8 +33,15 @@ const LABEL_ONLY = "Used as the printed label only, while coordinates are set.";
 const SUGGESTIONS_HEADING = "Try one of these";
 const RECENTS_HEADING = "Recently loaded";
 
+// Two bounds, because there are two controls over one value and they no longer
+// share a range. The slider keeps 1-30 km, where its ticks and its feel are
+// calibrated; the number input goes to 100 km, which is the server's own cap.
+// Each control is clamped to its own bounds -- the same rule the logo pairs
+// follow -- so a distance past the slider pins it at the top while the number
+// beside it goes on showing what is actually in force.
 const clampDistance = (value) =>
-  Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, Math.round(Number(value) || 0)));
+  Math.min(MAX_MANUAL_DISTANCE, Math.max(MIN_DISTANCE, Math.round(Number(value) || 0)));
+const clampSlider = (value) => Math.min(MAX_DISTANCE, clampDistance(value));
 
 export function mountMapData(root) {
   const commit = (patch) => {
@@ -77,11 +85,13 @@ export function mountMapData(root) {
     id: "distance", type: "range", min: String(MIN_DISTANCE), max: String(MAX_DISTANCE),
     step: String(DISTANCE_STEP), list: "distance-ticks",
     "aria-describedby": "distance-caption",
-    oninput: (e) => commit({ distance: clampDistance(e.target.value) }),
+    oninput: (e) => commit({ distance: clampSlider(e.target.value) }),
   });
   const numberInput = el("input", {
     id: "distance-number", class: "num", type: "number", min: String(MIN_DISTANCE),
-    max: String(MAX_DISTANCE), step: String(DISTANCE_STEP), "aria-label": "Area in metres",
+    max: String(MAX_MANUAL_DISTANCE), step: String(DISTANCE_STEP),
+    "aria-label": "Area in metres",
+    "aria-describedby": "huge-area-advisory",
     onchange: (e) => {
       // §4.7: the number input hard-caps rather than clamping silently, so the
       // field shows what was actually applied even while it still has focus.
@@ -103,6 +113,14 @@ export function mountMapData(root) {
                                           / (MAX_DISTANCE - MIN_DISTANCE)) * 100}%`,
                         })));
   const caption = el("p", { id: "distance-caption", class: "help" });
+  // §2.1's advisory for a distance typed past the slider. A help row, not a
+  // nudge: there is no one-tap remedy to offer, and the person who typed 50,000
+  // has already said what they want. The server writes the sentence (ui.copy
+  // HUGE_AREA) for the same reason it writes every other one.
+  const hugeTitle = el("strong");
+  const hugeBody = el("span");
+  const hugeAdvisory = el("p", { id: "huge-area-advisory", class: "help", hidden: true },
+                         [hugeTitle, " ", hugeBody]);
 
   const nudgeTitle = el("strong");
   const nudgeBody = el("span");
@@ -180,7 +198,7 @@ export function mountMapData(root) {
     el("div", { class: "slider-row" },
        [el("label", { class: "field-label", for: "distance", textContent: "Area" }),
         distanceValue]),
-    rangeInput, ticks, tickLabels, numberInput, caption, nudge,
+    rangeInput, ticks, tickLabels, numberInput, caption, hugeAdvisory, nudge,
     coords, roads,
     loadButton, loadHelp, loadReason,
   ]);
@@ -263,11 +281,23 @@ export function mountMapData(root) {
     setValue(latInput, s.latitude);
     setValue(lonInput, s.longitude);
 
+    // Each control clamped to its own range: past 30 km the slider sits pinned
+    // at its maximum while the number input and the readout carry the real
+    // value. The readout is what makes the pinned slider legible rather than
+    // wrong -- it is never the slider that says what the area is.
     const metres = clampDistance(s.distance);
-    setValue(rangeInput, metres);
+    setValue(rangeInput, clampSlider(metres));
     setValue(numberInput, metres);
     setText(distanceValue, `${thousands(metres)} m`);
     setText(caption, server?.distance_caption ?? "");
+
+    // §2.1: the server decides when this is warranted, like every other notice.
+    const huge = (server?.notices ?? []).find((notice) => notice.kind === "huge_area");
+    hugeAdvisory.hidden = !huge;
+    if (huge) {
+      setText(hugeTitle, huge.title);
+      setText(hugeBody, huge.body);
+    }
 
     network.render(s.network_type);
 

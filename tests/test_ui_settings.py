@@ -18,6 +18,7 @@ from ui.settings import (
     FADE_HEIGHT_MIN,
     FETCH_RADIUS_MAX_M,
     MAX_DISTANCE_M,
+    MAX_MANUAL_DISTANCE_M,
     MIN_DISTANCE_M,
     OVERFETCH_HEIGHT_IN,
     OVERFETCH_WIDTH_IN,
@@ -183,9 +184,29 @@ def test_distance_captions(distance, caption):
     assert distance_caption(distance) == caption
 
 
-def test_distance_is_clamped_to_the_slider_range():
-    assert Settings.from_payload({"distance": 50}).distance == 1000
-    assert Settings.from_payload({"distance": 99999}).distance == 30000
+def test_distance_is_clamped_to_what_the_number_input_accepts():
+    # The slider's 30 km is the slider's; validation clamps to the manual cap,
+    # so a number typed past the slider survives the round trip intact.
+    assert Settings.from_payload({"distance": 50}).distance == MIN_DISTANCE_M
+    assert Settings.from_payload({"distance": 50000}).distance == 50000
+    assert Settings.from_payload({"distance": 99999}).distance == 99999
+    assert Settings.from_payload({"distance": 10 ** 9}).distance == MAX_MANUAL_DISTANCE_M
+
+
+def test_the_huge_area_advisory_appears_only_past_the_slider():
+    assert not any(n["kind"] == "huge_area"
+                   for n in resolve_settings(_settings(distance=MAX_DISTANCE_M)).notices)
+    notices = resolve_settings(_settings(distance=MAX_DISTANCE_M + 1)).notices
+    huge = next(n for n in notices if n["kind"] == "huge_area")
+    assert huge["title"] == copy.HUGE_AREA["title"]
+    assert "minutes" in huge["body"]
+    # It has nothing to offer, so unlike the large-area nudge it carries no action.
+    assert "action" not in huge
+
+
+def test_a_huge_area_still_gets_the_driving_roads_nudge():
+    kinds = [n["kind"] for n in resolve_settings(_settings(distance=50000)).notices]
+    assert kinds == ["huge_area", "large_area"]
 
 
 def test_overfetch_radius_covers_every_preset():
@@ -210,18 +231,53 @@ def test_fetch_radius_grows_for_an_aspect_wider_than_16_by_9():
 
 def test_fetch_radius_is_capped_at_the_widest_job_worth_running():
     # 12,000 x 100 px clears every other cap, so the panel will accept it -- and
-    # uncapped it asks Overpass for a 900 km radius.
-    settings = _settings(distance=MAX_DISTANCE_M, preset=None,
+    # uncapped it asks Overpass for a 3,000 km radius.
+    settings = _settings(distance=MAX_MANUAL_DISTANCE_M, preset=None,
                          pixels_w=MAX_PIXELS_PER_SIDE, pixels_h=100)
     assert fetch_radius(settings, resolve_settings(settings).size) == FETCH_RADIUS_MAX_M
 
 
 def test_the_cap_never_binds_on_a_legitimate_16_by_9_pull():
-    widest_real = compensated_distance(MAX_DISTANCE_M, OVERFETCH_WIDTH_IN,
+    widest_real = compensated_distance(MAX_MANUAL_DISTANCE_M, OVERFETCH_WIDTH_IN,
                                        OVERFETCH_HEIGHT_IN)
     assert widest_real <= FETCH_RADIUS_MAX_M
-    biggest = _settings(distance=MAX_DISTANCE_M, preset="a3")
+    biggest = _settings(distance=MAX_MANUAL_DISTANCE_M, preset="a3")
     assert fetch_radius(biggest, resolve_settings(biggest).size) == widest_real
+
+
+def test_the_cap_is_derived_from_the_distance_it_has_to_cover():
+    # Typed rather than computed, this is the constant that goes stale the day
+    # MAX_MANUAL_DISTANCE_M moves -- and a fetch radius below what the render
+    # crops to is blank poster edges, which nothing else in the suite would see.
+    assert FETCH_RADIUS_MAX_M == 44445
+    assert FETCH_RADIUS_MAX_M >= compensated_distance(
+        MAX_MANUAL_DISTANCE_M, OVERFETCH_WIDTH_IN, OVERFETCH_HEIGHT_IN)
+
+
+@pytest.mark.parametrize("distance", [
+    MIN_DISTANCE_M, 2000, 12000, 18000, MAX_DISTANCE_M,
+    MAX_DISTANCE_M + 1, 50000, 99999, MAX_MANUAL_DISTANCE_M,
+])
+@pytest.mark.parametrize("preset", sorted(PRESETS))
+def test_the_fetch_always_covers_what_the_render_crops(distance, preset):
+    """
+    The invariant FETCH_RADIUS_MAX_M exists to hold: for every distance the
+    panel accepts and every size at most as wide as 16:9, the fetch radius is at
+    least the radius render_poster_figure crops to. Fail this and the poster's
+    outer edges come out blank -- fetched less than the frame shows.
+    """
+    settings = _settings(distance=distance, preset=preset)
+    size = resolve_settings(settings).size
+    render_radius = compensated_distance(distance, size.width_in, size.height_in)
+    assert fetch_radius(settings, size) >= render_radius
+
+
+def test_a_manual_distance_still_over_fetches_for_free_size_changes():
+    # The point of the over-fetch survives the bigger ceiling: one 50 km job
+    # serves every preset, so a size card is still free at any distance.
+    settings = _settings(distance=50000, preset="a3")
+    assert (fetch_radius(settings, resolve_settings(settings).size)
+            == compensated_distance(50000, OVERFETCH_WIDTH_IN, OVERFETCH_HEIGHT_IN))
 
 
 def test_place_key_ignores_size_and_style():
@@ -352,7 +408,7 @@ def test_hostile_payloads_never_500_and_never_echo_a_non_finite_number(body):
     assert 1 <= payload["width_px"] <= MAX_PIXELS_PER_SIDE
     assert 1 <= payload["height_px"] <= MAX_PIXELS_PER_SIDE
     assert 1 <= payload["fetch_radius"] <= FETCH_RADIUS_MAX_M
-    assert MIN_DISTANCE_M <= payload["settings"]["distance"] <= MAX_DISTANCE_M
+    assert MIN_DISTANCE_M <= payload["settings"]["distance"] <= MAX_MANUAL_DISTANCE_M
     assert payload["settings"]["theme"] in get_available_themes()
     assert payload["settings"]["logo_position"] in LOGO_POSITIONS
     assert isinstance(payload["needs_fetch"], bool)

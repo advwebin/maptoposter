@@ -29,16 +29,40 @@ OVERFETCH_WIDTH_IN = 16.0
 OVERFETCH_HEIGHT_IN = 9.0
 
 MIN_DISTANCE_M = 1000
+# The Area *slider's* maximum, and nothing else's. Its ticks and its feel are
+# calibrated for this range, so it keeps it -- but the paired number input is
+# the control of record for anyone who knows the number they want, and refusing
+# to type 50 km into it was a cap on the poster rather than on the widget.
 MAX_DISTANCE_M = 30000
+# What the number input will accept, and therefore what validation clamps to.
+# A hard ceiling rather than none at all: `distance` reaches Overpass through
+# fetch_radius, and an unbounded one is a continent-sized query.
+MAX_MANUAL_DISTANCE_M = 100000
 MAX_INCHES_PER_SIDE = 20.0
 
-# Ceiling on what one OSM job may ask for: 30,000 m (the slider's maximum) at the
-# 16:9 over-fetch, i.e. 30000 * 16/9 / 4, rounded up. Aspects wider than 16:9 are
-# legal -- 12000x100 px is inside every other cap -- and would otherwise compute a
-# 900 km radius and hand it straight to Overpass. Those posters get a fetch that
-# is cropped rather than country-sized: the extreme edges of the frame run out of
-# roads before the download runs out of patience.
-FETCH_RADIUS_MAX_M = 13334
+# Ceiling on what one OSM job may ask for: the largest distance the panel will
+# accept, at the 16:9 over-fetch, rounded up.
+#
+# THE INVARIANT, and the reason this is computed rather than typed: for every
+# accepted distance and every size at most as wide as 16:9,
+#
+#     fetch_radius(s, size) >= compensated_distance(s.distance, w, h)
+#
+# -- the fetch always covers what get_crop_limits will crop to. It holds because
+# compensated_distance is monotone in both the distance and the aspect, so the
+# widest over-fetch of the largest legal distance bounds every one of them, and
+# ceil() keeps the bound on the right side of compensated_distance's round().
+# Raise MAX_MANUAL_DISTANCE_M without this line following it and the poster's
+# outer edges render blank: fetched less than the frame shows.
+#
+# Aspects *wider* than 16:9 are the one documented exception -- 12000x100 px is
+# inside every other cap and would otherwise compute a 900 km radius and hand it
+# straight to Overpass. Those posters get a fetch that is cropped rather than
+# country-sized: the extreme edges of the frame run out of roads before the
+# download runs out of patience.
+FETCH_RADIUS_MAX_M = math.ceil(
+    MAX_MANUAL_DISTANCE_M * (OVERFETCH_WIDTH_IN / OVERFETCH_HEIGHT_IN) / 4
+)
 
 DEFAULT_THEME = "terracotta"
 DEFAULT_LOGO_POSITION = "above-title"
@@ -169,10 +193,12 @@ class Settings:
         return cls(
             city=str(merged["city"] or ""),
             country=str(merged["country"] or ""),
-            # The slider is the control of record (§2.1); the paired number input
-            # accepts any integer inside its range, so clamp rather than reject.
+            # Clamped to what the *number input* accepts, not to the slider's
+            # range (§2.1): above 30 km the slider pins at its maximum and the
+            # number carries the true value. Clamp rather than reject, because
+            # both controls hand over whatever they hold.
             distance=_clamp(_int_or(merged["distance"], DEFAULT_SETTINGS["distance"]),
-                            MIN_DISTANCE_M, MAX_DISTANCE_M),
+                            MIN_DISTANCE_M, MAX_MANUAL_DISTANCE_M),
             latitude=_opt_str(merged["latitude"]),
             longitude=_opt_str(merged["longitude"]),
             network_type=_choice(merged["network_type"], NETWORK_TYPES, "all"),
@@ -328,6 +354,11 @@ def resolve_settings(s: Settings) -> Resolved:
                         height_in=height_in if height_in is not None else DEFAULT_HEIGHT_IN,
                         dpi=dpi, orientation=s.orientation)
 
+    # §2.1: a distance typed past the slider is a deliberate choice, so this
+    # says what it costs rather than offering to undo it. First, because it is
+    # the more consequential of the two and they can both be up at once.
+    if s.distance > MAX_DISTANCE_M:
+        notices.append({"kind": "huge_area", **copy.formatted(copy.HUGE_AREA)})
     if s.distance > 12000 and s.network_type == "all":
         notices.append({"kind": "large_area", "action": "use_driving_roads",
                         **copy.formatted(copy.LARGE_AREA)})

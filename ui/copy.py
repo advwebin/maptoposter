@@ -144,6 +144,17 @@ LARGE_AREA = {
     "body": "Switching to Driving roads loads several times faster and still reads "
             "as a city.",
 }
+# Not in §5: the spec's Area control stopped at the slider's 30 km, so nothing
+# there contemplated a number typed past it. LARGE_AREA does not cover this --
+# it offers a fix (switch to Driving roads) for a download that is merely big,
+# and above 30 km the honest thing to say is how long it will take and that
+# Overpass may not do it at all. An advisory rather than a nudge: there is no
+# one-tap remedy, and the user asking for 50 km has said what they want.
+HUGE_AREA = {
+    "title": "Beyond the slider's range.",
+    "body": "Above 30 km the download is far larger — expect minutes rather than "
+            "seconds, and OpenStreetMap may refuse the request outright.",
+}
 VECTOR_SIZE = {
     "title": "",
     "body": "Heads up — this city has {edges} road segments. A vector file will be "

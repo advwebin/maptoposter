@@ -454,6 +454,32 @@ function resolveFormat() {
   server.dpi_enabled = (server.settings.format ?? "png") === "png";
 }
 
+// §2.1's two distance notices, and the clamp that owns the value. The slider
+// stops at 30 km; the number input goes to 100 km and validation clamps there,
+// so the panel is tested against the server's bounds rather than its own. Both
+// notices can be up at once and the panel shows them in two different places,
+// which is exactly what a single-notice stub would have hidden.
+function resolveDistance() {
+  const wanted = Math.round(Number(server.settings.distance) || 0);
+  const distance = Math.min(100000, Math.max(1000, wanted));
+  server.settings.distance = distance;
+  server.notices = [];
+  if (distance > 30000) {
+    server.notices.push({
+      kind: "huge_area", title: "Beyond the slider's range.",
+      body: "Above 30 km the download is far larger — expect minutes rather than "
+            + "seconds, and OpenStreetMap may refuse the request outright.",
+    });
+  }
+  if (distance > 12000 && server.settings.network_type === "all") {
+    server.notices.push({
+      kind: "large_area", action: "use_driving_roads", title: "Large area.",
+      body: "Switching to Driving roads loads several times faster and still reads "
+            + "as a city.",
+    });
+  }
+}
+
 // What POST /api/logo answers. The scenario swaps the verdict in to exercise
 // §4.5's recoverable branch without inventing a second endpoint.
 const LOGO = { filename: "<img src=x onerror=alert(1)>.png", width: 200, height: 100,
@@ -490,6 +516,7 @@ globalThis.fetch = async (url, options) => {
     resolveSize();
     resolveText();
     resolveFormat();
+    resolveDistance();
     return { ok: true, status: 200, json: async () => structuredClone(server) };
   }
   if (url === "/api/preview") {
@@ -660,6 +687,61 @@ try {
   check(id("distance-value").textContent === "2,000 m",
         `area value after typing: ${id("distance-value").textContent}`);
   check(server.settings.distance === 2000, "the server was never told the new distance");
+
+  /* --- §2.1 manual entry past the slider ---------------------------------- */
+
+  // NOTHING here presses Load. A >30 km fetch is a real Overpass job; this
+  // whole block stops at the validation and advisory layer, which is where the
+  // feature actually lives.
+  check(number.getAttribute("max") === "100000",
+        `the number input still caps at ${number.getAttribute("max")}`);
+  check(id("distance").getAttribute("max") === "30000",
+        `the slider's calibrated range moved to ${id("distance").getAttribute("max")}`);
+
+  number.value = "50000";
+  fire(number, "change");
+  await settle();
+  check(server.settings.distance === 50000,
+        `a manual 50,000 m reached the server as ${server.settings.distance}`);
+  check(number.value === "50000",
+        `the number input was clamped back to ${number.value}`);
+  // The two controls no longer share a range, so the slider pins at its top
+  // while the number and the readout carry what is actually in force.
+  check(id("distance").value === "30000" || id("distance").value === 30000,
+        `the slider did not pin at its maximum: ${id("distance").value}`);
+  check(id("distance-value").textContent === "50,000 m",
+        `the readout followed the pinned slider: ${id("distance-value").textContent}`);
+  check(id("huge-area-advisory").hidden === false,
+        "a distance past the slider raised no advisory");
+  check(textOf("huge-area-advisory").startsWith("Beyond the slider's range."),
+        `advisory: ${JSON.stringify(textOf("huge-area-advisory"))}`);
+  check(textOf("huge-area-advisory").includes("minutes"),
+        "the advisory never says what it costs");
+
+  // Past the hard ceiling it caps in the field, exactly as it always did at 30 km.
+  number.value = "999999";
+  fire(number, "change");
+  await settle();
+  check(server.settings.distance === 100000,
+        `the manual cap let ${server.settings.distance} past`);
+  check(number.value === "100000", `the field showed ${number.value} after the cap`);
+
+  // The slider still owns its own range, and the advisory leaves with the
+  // distance that raised it.
+  id("distance").value = "20000";
+  fire(id("distance"), "input");
+  await settle();
+  check(server.settings.distance === 20000,
+        `the slider reached ${server.settings.distance}`);
+  check(id("huge-area-advisory").hidden === true,
+        "the advisory outlived the distance that raised it");
+  check(id("large-area-notice").hidden === false,
+        "20 km of all-roads raised no driving-roads nudge");
+
+  number.value = "2000";
+  fire(number, "change");
+  await settle();
+  check(server.settings.distance === 2000, "the distance never came back for the load");
 
   /* --- a load, with the layers finishing out of order --------------------- */
 
