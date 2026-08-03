@@ -8,7 +8,17 @@ fetch pool runs two), so implementations must be thread-safe.
 Event names are normative -- see the design spec:
     geocode_start, geocode_done{cached, lat, lon}, fetch_start,
     fetch_layer_done{layer, cached, ok, error}, render_start{edge_count},
-    save_start, done, error{kind, message}
+    save_start, done, error
+
+Nothing in this module emits `done` or `error`: the two terminal events belong
+to the Studio server, which owns their payloads because only it knows the §5
+wording and which panel field a failure attaches to. As shipped in ui/session.py:
+    done{kind, ...}          kind is "load" | "layers" | "export"; a load also
+                             carries label, partial and edge_count
+    error{kind, title, body} kind is "geocode" | "offline" | "throttled" |
+                             "generic", plus an optional `field` (the panel input
+                             to redden) and an optional `detail` (the raw cause).
+There is no `message` key -- the UI bolds `title` and runs `body` after it.
 """
 
 import sys
