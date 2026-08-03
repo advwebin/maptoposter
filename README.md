@@ -354,6 +354,33 @@ and delete next to full-resolution posters:
 {city}_{theme}_{YYYYMMDD_HHMMSS}_preview.png
 ```
 
+## Studio (local web UI)
+
+```bash
+uv run maptoposter-ui           # opens http://127.0.0.1:8765
+```
+
+A local, single-user interface over the same pipeline. It binds localhost only, writes to
+the same `posters/` folder, and shares the same `cache/`.
+
+- **One box owns the slow part.** Every input that invalidates the OpenStreetMap download
+  lives in the Map data card with `Load city` at its foot. Everything outside it — size,
+  theme, text, logo — is instant and never touches the network.
+- **Themes and sizes work before you load anything.** The empty state renders a real
+  poster: real typography, real theme colours, real aspect ratio, no invented roads.
+- **26 paint chips, not 26 renders.** Swatches are drawn from the theme JSON, so switching
+  themes is a sub-second re-render rather than a fetch.
+- **Drag the logo on the preview**, or use the six-cell anchor picker — same state, either
+  direction, and the keyboard reaches all six.
+- **Exports render fresh at full size.** The preview is a 96 DPI proxy and is never
+  upscaled.
+
+Not built, on purpose: an interactive map picker, a theme editor, batch export, accounts,
+phone layouts, and fifteen other things — see
+`docs/superpowers/specs/2026-08-02-studio-ui-ux-spec.md` §8.
+
+The UI is fork-only: the upstream contributor guide asks for no web or desktop interfaces.
+
 ## Adding Custom Themes
 
 Create a JSON file in `themes/` directory:
@@ -394,6 +421,17 @@ map_poster/
 ├── layout.py               # Text-block metrics, title fitting, logo placement
 ├── render.py               # Poster rendering: layers, typography, saving
 ├── font_management.py      # Font loading and Google Fonts integration
+├── ui/                     # maptoposter Studio (local web UI)
+│   ├── server.py           # FastAPI routes
+│   ├── session.py          # the one in-memory session: settings, fetched data, logo, jobs
+│   ├── settings.py         # validation, staleness (needs_fetch), the 16:9 over-fetch radius
+│   ├── catalog.py          # /api/bootstrap: themes, presets, fonts, recents, cache size
+│   ├── renderqueue.py      # one render thread, newest-wins for previews
+│   ├── events.py           # SSE bus
+│   ├── logo.py             # upload validation
+│   ├── export.py           # full-resolution write, download confinement, cache clearing
+│   ├── copy.py             # every user-facing string, verbatim from the UX spec
+│   └── static/             # index.html, style.css, js/ (vanilla ES modules, no build step)
 ├── themes/                 # Theme JSON files
 ├── fonts/                  # Font files
 │   ├── Roboto-*.ttf        # Default Roboto fonts
@@ -422,7 +460,7 @@ Quick reference for contributors who want to extend or modify the script.
 The suite is offline — it never touches Nominatim or Overpass — so it is safe to run anywhere:
 
 ```bash
-uv run pytest tests/ -q      # 98 tests
+uv run pytest tests/ -q      # 572 tests
 uv run flake8 .
 ```
 
@@ -443,6 +481,11 @@ to the package instead of the module and every theme lookup breaks.
 **Gotcha:** importing `render` sets the matplotlib backend to `Agg` process-wide. Rendering is
 headless by design, and `fit_title_size()` needs `fig.canvas.get_renderer()` to measure text. If
 you embed these modules in something that draws to a GUI backend, mind the import order.
+
+**Gotcha:** the Studio fetches at the widest supported aspect (16:9) and crops locally,
+so its cache keys differ from the CLI's for the same `--distance`. That is deliberate: it
+is what makes changing the poster size free. Expect one refetch the first time you load a
+city in the UI that you had previously rendered from the CLI.
 
 ### Architecture Overview
 
