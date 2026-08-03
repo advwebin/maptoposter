@@ -433,9 +433,23 @@ class StudioSession:
         return resolved
 
     def font_error(self) -> dict | None:
-        """The last font failure, with the family it was about (§4.6)."""
-        with self._font_lock:
-            return None if self._font_error is None else dict(self._font_error)
+        """
+        The last font failure, with the family it was about (§4.6).
+
+        Deliberately lock-free. settings_response calls this on every POST
+        /api/settings, from inside `lock`; load_session_fonts holds _font_lock
+        across a Google Fonts download, which is up to forty seconds over three
+        weights. Taking the lock here would freeze every local change in the
+        panel for the length of a download -- the exact opposite of §3.4, and
+        over the one control that caused it.
+
+        Safe without it because _font_error is only ever rebound, never mutated
+        in place: a reader sees the whole previous verdict or the whole new one,
+        and the copy is made from the reference it read rather than from the
+        attribute, so a concurrent rebind cannot tear it.
+        """
+        error = self._font_error
+        return dict(error) if error is not None else None
 
     def set_logo(self, upload: LogoUpload | None) -> None:
         """

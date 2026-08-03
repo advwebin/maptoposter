@@ -265,6 +265,52 @@ def test_a_missing_family_falls_back_to_roboto_and_says_so(session, monkeypatch)
     assert session.font_error() is None
 
 
+def test_settings_stays_answerable_while_a_font_is_downloading():
+    """
+    §3.4: every non-map-data change is local and instant.
+
+    load_session_fonts holds _font_lock across download_google_font -- three
+    weights at a 10 s timeout each, plus the CSS request -- and it runs on the
+    render worker. settings_response reads font_error() on every POST, so a
+    font_error() that took that lock would freeze the whole panel for the
+    length of a download. Choreographed rather than timed: the lock is provably
+    held before the POST is made.
+    """
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        studio = get_session(app)
+        holding = threading.Event()
+        release = threading.Event()
+        answered: list[int] = []
+
+        def downloading():
+            with studio._font_lock:
+                holding.set()
+                release.wait(10)
+
+        def posting():
+            answered.append(
+                client.post("/api/settings", json=DEFAULT_SETTINGS).status_code)
+
+        worker = threading.Thread(target=downloading)
+        worker.start()
+        try:
+            assert holding.wait(5), "the download never took the lock"
+            caller = threading.Thread(target=posting)
+            caller.start()
+            caller.join(timeout=5)
+            # Read before the lock is released: after it, a blocked POST would
+            # complete and the assertion would pass for the wrong reason.
+            blocked = caller.is_alive()
+        finally:
+            release.set()
+            worker.join(10)
+        caller.join(10)
+
+    assert not blocked, "a settings POST waited on the font lock"
+    assert answered == [200]
+
+
 def test_a_font_failure_names_the_family_it_was_about(session, monkeypatch):
     """
     §4.6: the panel may not revert its select on a verdict about a family the

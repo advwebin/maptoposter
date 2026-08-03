@@ -378,8 +378,9 @@ async function boot() {
   store.set({ bootstrap, settings: { ...DEFAULTS, ...bootstrap.defaults } });
 
   // --- mount point: Tasks 14-17 each add one mountX(...) call here. Everything
-  // must be mounted before the first pushSettings(), because the groups render
-  // themselves from the studio:settings event it fires. ---
+  // must be mounted before the first pushSettings(), because every group paints
+  // itself from a store subscription, and the first thing that POST does is
+  // replace the settings with the server's echo of them. ---
   mountStage(el("stage"));
   mountMapData(el("group-mapdata"));
   mountSize(el("group-size"));

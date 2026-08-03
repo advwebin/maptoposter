@@ -735,6 +735,12 @@ details .help { margin-top: var(--space-2); }
 
 .swatch[aria-checked="true"]::after { border-color: var(--accent); }
 .swatch:focus-visible::after { border-color: var(--surface); }
+/* Both of the above are one class plus one qualifier, so the later one wins on
+   a swatch that is selected *and* focused -- and the ring that would be lost is
+   the one saying which theme is in force. Named explicitly rather than fixed by
+   ordering: the accent ring separates the chip from the outline just as well as
+   the surface ring does, so focus stays visible either way. */
+.swatch[aria-checked="true"]:focus-visible::after { border-color: var(--accent); }
 
 #theme-caption { margin-top: var(--space-3); }
 #theme-caption strong { display: block; color: var(--text); }

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import osmnx as ox
 
+from font_management import FONTS_CACHE_DIR
 from layout import LOGO_POSITIONS
 from osm_fetch import CACHE_DIR
 from presets import DEFAULT_DPI, PRESETS
@@ -183,6 +184,35 @@ def cache_size_bytes() -> int:
     return total
 
 
+def cached_font_families() -> list[str]:
+    """
+    Which curated families are already on disk (§4.6: "Cached: instant, no
+    state shown").
+
+    The panel cannot know this by itself and must not guess: showing
+    "Downloading Inter…" for a family that resolves in a millisecond is a
+    flicker on every re-selection. One listing of a directory that holds at
+    most three files per family, read once at boot.
+
+    Only the curated list is answered for. download_google_font lowercases the
+    family and turns its spaces into underscores, which is not reversible --
+    "Noto Sans JP" and "noto sans jp" are one filename -- so the cache is
+    probed per known family rather than enumerated into names. A custom family
+    that happens to be cached shows the downloading line for one render and
+    then clears, which is the same thing that happens the first time.
+    """
+    try:
+        present = {path.name for path in FONTS_CACHE_DIR.iterdir()}
+    except OSError:              # nothing downloaded yet, or no fonts dir
+        return []
+    cached = []
+    for family in CURATED_FONTS[1:]:                 # [0] is the bundled Roboto
+        stem = f"{family.replace(' ', '_').lower()}_regular."
+        if any(name.startswith(stem) for name in present):
+            cached.append(family)
+    return cached
+
+
 def bootstrap_payload() -> dict:
     """One request, everything the UI needs before the user touches anything."""
     entries, broken = theme_catalog()
@@ -191,6 +221,7 @@ def bootstrap_payload() -> dict:
         "theme_errors": broken,
         "presets": preset_catalog(),
         "fonts": list(CURATED_FONTS),
+        "cached_fonts": cached_font_families(),
         "logo_positions": list(LOGO_POSITIONS),
         "suggestions": list(SUGGESTIONS),
         "recents": recent_places(),

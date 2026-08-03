@@ -343,7 +343,9 @@ const BOOTSTRAP = {
     { key: "instagram-story", label: "IG story", band: "social",
       width_px: 1080, height_px: 1920 },
   ],
-  fonts: ["Roboto (bundled)", "Inter", "Noto Sans JP"],
+  fonts: ["Roboto (bundled)", "Inter", "Noto Sans JP", "Noto Sans KR"],
+  // §4.6: already on this machine's disk, so choosing it shows nothing at all.
+  cached_fonts: ["Noto Sans KR"],
   logo_positions: ["above-title"],
   suggestions: [{ city: "Venice", country: "Italy", distance: 4000 },
                 { city: "Paris", country: "France", distance: 10000 }],
@@ -820,6 +822,21 @@ try {
   check(textOf("context-line").includes("Noir"),
         `context line after the theme change: ${textOf("context-line")}`);
   check(id("theme-errors").hidden === false, "the broken-theme footnote never appeared");
+
+  // §7: the roving tab stop has to follow a mouse selection too. A browser
+  // focuses a button on mousedown, so by the time the click lands, focus is
+  // already inside the grid -- a render that only rewrites the stop when focus
+  // is outside leaves it on whichever chip the arrows last reached.
+  fire(swatches[1], "keydown", { key: "ArrowRight" });
+  check(document.activeElement === swatches[2], "the arrow key never moved focus");
+  swatches[0].focus();
+  swatches[0].click();
+  await settle();
+  check(server.settings.theme === "terracotta", "the mouse selection never landed");
+  check(swatches[0].getAttribute("tabindex") === "0",
+        "the tab stop did not follow the mouse selection");
+  check(swatches[2].getAttribute("tabindex") === "-1",
+        "the tab stop was left behind on the last arrowed-to swatch");
   check(textOf("theme-errors").includes("mytheme.json"),
         `theme footnote: ${textOf("theme-errors")}`);
 
@@ -876,6 +893,25 @@ try {
   await settle();
   check(textOf("font-state") === "",
         `the downloading line never ended: ${textOf("font-state")}`);
+
+  // §4.6: "Cached: instant, no state shown." A family the server listed as
+  // already on disk never claims to be downloading.
+  select.value = "Noto Sans KR";
+  fire(select, "change");
+  await settle();
+  check(server.settings.font_family === "Noto Sans KR",
+        "the cached family never reached the server");
+  check(textOf("font-state") === "",
+        `a cached family announced itself: ${textOf("font-state")}`);
+
+  // And one that resolved a moment ago is cached now, so going back to it is
+  // silent too -- the first selection of Inter above did say "Downloading".
+  select.value = "Inter";
+  fire(select, "change");
+  await settle();
+  check(server.settings.font_family === "Inter", "the font never reached the server");
+  check(textOf("font-state") === "",
+        `a family that already drew announced itself again: ${textOf("font-state")}`);
 
   console.log("requests:", calls.join(", "));
 } catch (error) {

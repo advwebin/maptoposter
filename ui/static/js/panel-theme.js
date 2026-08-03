@@ -138,11 +138,17 @@ export function mountTheme(root) {
   function render(state) {
     const selected = state.settings.theme;
     const inside = focusInside();
+    // The single tab stop belongs wherever the user is standing: the focused
+    // swatch while they are inside the grid, the selected one otherwise. It is
+    // rewritten on every render rather than only when focus is outside --
+    // mousedown focuses a swatch before the click selects it, so skipping the
+    // update left the stop behind on the last chip the arrows had reached.
+    // This never moves focus; it only says where Tab would come back to.
+    const stop = (inside ? document.activeElement
+      : buttons.find((button) => button.dataset.theme === selected)) ?? buttons[0];
     buttons.forEach((button) => {
-      const checked = button.dataset.theme === selected;
-      button.setAttribute("aria-checked", String(checked));
-      // Never take the roving tab stop away from someone standing on it.
-      if (!inside) button.setAttribute("tabindex", checked ? "0" : "-1");
+      button.setAttribute("aria-checked", String(button.dataset.theme === selected));
+      button.setAttribute("tabindex", button === stop ? "0" : "-1");
     });
     // A render is not an intent: it only rewrites the caption when nothing on
     // screen is pointing at a different theme.

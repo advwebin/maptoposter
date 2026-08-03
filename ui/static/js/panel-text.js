@@ -31,6 +31,10 @@ export function mountText(root) {
   };
 
   const fonts = store.get().bootstrap?.fonts ?? [BUNDLED];
+  // §4.6: "Cached: instant, no state shown". The server listed the families
+  // already on disk at boot; anything that resolves during this session joins
+  // them, so switching away and back is silent the second time too.
+  const cached = new Set(store.get().bootstrap?.cached_fonts ?? []);
 
   /* ----------------------------------------------------------- title block */
 
@@ -115,7 +119,8 @@ export function mountText(root) {
   function selectFamily(family) {
     // The bundled Roboto is the absence of a family, not a family named after it.
     const chosen = !family || family === BUNDLED ? null : family;
-    pending = chosen;
+    // Only a family this machine has never fetched is worth a line about it.
+    pending = chosen && !cached.has(chosen) ? chosen : null;
     liveError = null;
     wantsCustom = Boolean(chosen) && !fonts.includes(chosen);
     commit({ font_family: chosen });
@@ -169,6 +174,9 @@ export function mountText(root) {
   // failure arrived just before it, or the family loaded.
   document.addEventListener("studio:render_start", () => {
     if (pending === null) return;
+    // It drew, so the family is on disk now: the next selection of it is one
+    // of §4.6's cached ones and says nothing.
+    cached.add(pending);
     pending = null;
     render(store.get());
   });

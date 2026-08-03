@@ -150,12 +150,40 @@ def test_cache_size_counts_only_what_this_app_wrote(tmp_path, monkeypatch):
     assert [p.name for p in catalog.cache_files()] == ["a.pkl"]
 
 
+# §4.6 -- "Cached: instant, no state shown". The panel cannot know which
+# families are already on disk, and guessing means a "Downloading Inter…" line
+# that flickers past on a font that resolves in a millisecond.
+
+
+def test_only_curated_families_with_a_cached_regular_weight_are_reported(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(catalog, "FONTS_CACHE_DIR", tmp_path)
+    (tmp_path / "inter_regular.woff2").write_bytes(b"0")
+    (tmp_path / "noto_sans_jp_regular.ttf").write_bytes(b"0")
+    # Bold without a regular is not a usable family, and the bundled Roboto is
+    # never downloaded, so neither may be reported as cached.
+    (tmp_path / "dm_sans_bold.woff2").write_bytes(b"0")
+    (tmp_path / "roboto_(bundled)_regular.woff2").write_bytes(b"0")
+    # Something else's file that happens to share a prefix.
+    (tmp_path / "inter_regular_backup.txt").write_bytes(b"0")
+    assert catalog.cached_font_families() == ["Inter", "Noto Sans JP"]
+
+
+def test_an_absent_font_cache_reports_nothing_rather_than_raising(monkeypatch, tmp_path):
+    """Nothing has been downloaded yet -- the common case on a fresh checkout."""
+    monkeypatch.setattr(catalog, "FONTS_CACHE_DIR", tmp_path / "never-created")
+    assert catalog.cached_font_families() == []
+
+
 def test_bootstrap_endpoint_serves_the_catalogue():
     with TestClient(create_app(), base_url=BASE_URL) as client:
         payload = client.get("/api/bootstrap").json()
     assert len(payload["themes"]) >= 26
     assert len(payload["presets"]) == 12
     assert payload["fonts"][0] == "Roboto (bundled)"
+    # A subset of the curated list, never the bundled family (§4.6).
+    assert set(payload["cached_fonts"]) <= set(payload["fonts"][1:])
     assert payload["logo_positions"][0] == "top-left"
     assert {chip["city"] for chip in payload["suggestions"]} >= {"Venice", "Paris"}
     assert payload["posters_dir"].endswith("posters")
