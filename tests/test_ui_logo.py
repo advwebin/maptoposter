@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from ui import logo as logo_module
-from ui.logo import MAX_LOGO_SIDE, discard, validate_logo
+from ui import server as server_module
+from ui.logo import MAX_LOGO_BYTES, MAX_LOGO_SIDE, discard, oversize_error, validate_logo
 from ui.server import create_app
 from ui.session import get_session
 from ui.settings import DEFAULT_SETTINGS
@@ -270,6 +271,64 @@ def test_upload_endpoint_takes_the_use_it_anyway_path():
         assert get_session(app).logo is not None
     assert (warned.status_code, warned.json()["recoverable"]) == (400, True)
     assert forced.status_code == 200
+
+
+def test_an_upload_that_declares_more_than_the_cap_is_refused_before_it_is_read():
+    """
+    The cap is answered off Content-Length, so 200 MB never becomes 200 MB of
+    Python bytes with a copy of it in the probe.
+
+    Same envelope as the post-read verdict, down to the recoverable flag -- the
+    panel offers "Use it anyway" on both or the button is a dead end on one.
+    """
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.png", _png_bytes(), "image/png")},
+                               headers={"content-length": str(MAX_LOGO_BYTES + 1)})
+    assert response.status_code == 400
+    assert response.json() == oversize_error()
+
+
+def test_the_declared_length_never_reaches_the_reader(monkeypatch):
+    """The refusal is what makes it cheap: nothing measures a blob it never read."""
+    seen = []
+    monkeypatch.setattr(server_module, "validate_logo",
+                        lambda *args, **kwargs: (seen.append(args), (None, None))[1])
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.png", _png_bytes(), "image/png")},
+                               headers={"content-length": str(MAX_LOGO_BYTES + 1)})
+    assert response.status_code == 400
+    assert seen == []
+
+
+def test_a_declared_length_over_the_cap_still_yields_to_use_it_anyway():
+    """The guard is on the one verdict that has a way out, so it honours it."""
+    app = create_app()
+    with TestClient(app, base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.png", _png_bytes(), "image/png")},
+                               data={"force": "true"},
+                               headers={"content-length": str(MAX_LOGO_BYTES + 1)})
+        assert get_session(app).logo is not None
+    assert response.status_code == 200
+
+
+def test_a_content_length_that_lies_is_still_caught_after_the_read(monkeypatch):
+    """
+    The header is a hint, not the check.
+
+    ui.logo's cap is the one that measures the bytes that actually arrived, and
+    a request that under-declares itself has to reach exactly the same verdict.
+    """
+    monkeypatch.setattr(logo_module, "MAX_LOGO_BYTES", 32)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.post("/api/logo",
+                               files={"file": ("mark.png", _png_bytes(), "image/png")},
+                               headers={"content-length": "1"})
+    assert response.status_code == 400
+    assert response.json()["kind"] == "huge"
+    assert response.json()["recoverable"] is True
 
 
 def test_replacing_a_logo_deletes_the_previous_temp_file():

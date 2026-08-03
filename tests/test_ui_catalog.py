@@ -1,6 +1,7 @@
 """Bootstrap catalogue tests. Offline: nothing here geocodes or fetches."""
 
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -128,6 +129,50 @@ def test_recent_places_handles_multiword_cities(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "CACHE_DIR", tmp_path)
     (tmp_path / "coords_new york_usa.pkl").write_bytes(b"x")
     assert catalog.recent_places() == [{"city": "New York", "country": "Usa"}]
+
+
+def test_recent_places_survives_a_pickle_deleted_mid_listing(tmp_path, monkeypatch):
+    """
+    Clear cache deletes these very pickles, and this runs inside /api/bootstrap.
+
+    One vanishing between the glob and the stat used to raise FileNotFoundError
+    out of the request that draws the whole UI -- a 500 on reload, caused by the
+    other button in §2.7.
+    """
+    monkeypatch.setattr(catalog, "CACHE_DIR", tmp_path)
+    (tmp_path / "coords_venice_italy.pkl").write_bytes(b"x")
+    vanishing = tmp_path / "coords_lisbon_portugal.pkl"
+    vanishing.write_bytes(b"x")
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        # The concurrent clear, landing at the one moment that used to be fatal.
+        if self.name == vanishing.name:
+            real_unlink(self)
+        return real_stat(self, *args, **kwargs)
+
+    real_unlink = Path.unlink
+    monkeypatch.setattr(Path, "stat", stat)
+    assert catalog.recent_places() == [{"city": "Venice", "country": "Italy"}]
+
+
+def test_bootstrap_survives_a_cache_emptied_underneath_it(tmp_path, monkeypatch):
+    """The same failure at the endpoint it would have been a 500 on."""
+    monkeypatch.setattr(catalog, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(catalog, "RESPONSE_CACHE_DIR", tmp_path / "osmnx")
+    (tmp_path / "coords_venice_italy.pkl").write_bytes(b"x")
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if self.name.startswith("coords_"):
+            raise FileNotFoundError(2, "No such file or directory", str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.get("/api/bootstrap")
+    assert response.status_code == 200
+    assert response.json()["recents"] == []
 
 
 def test_cache_size_counts_the_pickles_and_the_response_cache(tmp_path, monkeypatch):

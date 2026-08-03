@@ -289,6 +289,17 @@ export function mountLogo(root) {
       if (dropped) upload(dropped);
     });
   });
+  // Everywhere else on the page, a dropped file is a miss -- and a miss the
+  // browser answers by navigating the tab to the file, which throws away the
+  // whole session: the city, the theme, the logo, every tuned setting. Both
+  // listeners only cancel the default; neither uploads, because a file that
+  // landed outside the two zones above is not an instruction to use it. They
+  // sit on document, so the zones' own handlers have already run in the target
+  // phase by the time either of these is reached -- a real drop is accepted
+  // there and merely re-cancelled here.
+  document.addEventListener("dragover", (event) => event.preventDefault());
+  document.addEventListener("drop", (event) => event.preventDefault());
+
   // The zone is a tab stop of its own, so it opens the picker from the keyboard
   // too. Guarded on the target: the browse button inside it activates on the
   // same two keys, and an unguarded handler would open the picker twice.

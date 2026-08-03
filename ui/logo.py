@@ -82,6 +82,18 @@ def _error(message: dict, *, kind: str, recoverable: bool = False, **values) -> 
             **copy.formatted(message, **values)}
 
 
+def oversize_error() -> dict:
+    """
+    §4.5's very-large-image verdict, for a caller that already knows the size.
+
+    One definition, two callers: validate_logo reaches it by measuring the blob,
+    and POST /api/logo answers it off Content-Length before reading one. Two
+    spellings of this envelope would be two chances for the panel's "Use it
+    anyway" branch to be offered by one of them and not the other.
+    """
+    return _error(copy.LOGO_HUGE, kind="huge", recoverable=True)
+
+
 def _probe(blob: bytes) -> tuple[int, int, str] | None:
     """
     (width, height, format) from the header, or None if it isn't an image.
@@ -189,7 +201,7 @@ def validate_logo(filename: str, blob: bytes, *, force: bool = False
 
     oversized = len(blob) > MAX_LOGO_BYTES or max(width, height) > MAX_LOGO_SIDE
     if oversized and not force:
-        return None, _error(copy.LOGO_HUGE, kind="huge", recoverable=True)
+        return None, oversize_error()
 
     if not _decodes(blob):
         return None, _error(copy.LOGO_UNREADABLE, kind="unreadable")

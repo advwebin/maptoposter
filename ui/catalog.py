@@ -133,12 +133,22 @@ def recent_places(limit: int = 6) -> list[dict]:
 
     The key is coords_{city.lower()}_{country.lower()} and cities may contain
     spaces, so the split is on the *last* underscore.
+
+    A file that vanishes between the listing and its stat is skipped, exactly
+    as in cache_size_bytes: Clear cache deletes these very pickles, and this
+    runs inside /api/bootstrap -- so an unguarded stat turns a clear that lands
+    during a page reload into a 500 on the request that draws the whole UI.
     """
     directory = Path(CACHE_DIR)
     if not directory.exists():
         return []
-    files = sorted(directory.glob("coords_*.pkl"),
-                   key=lambda p: p.stat().st_mtime, reverse=True)
+    dated = []
+    for path in directory.glob("coords_*.pkl"):
+        try:
+            dated.append((path.stat().st_mtime, path))
+        except OSError:              # deleted between the listing and the stat
+            continue
+    files = [path for _, path in sorted(dated, key=lambda pair: pair[0], reverse=True)]
     places = []
     for path in files[:limit]:
         stem = path.stem[len("coords_"):]

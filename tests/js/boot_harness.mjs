@@ -1119,6 +1119,21 @@ try {
   id("logo-browse").click();
   check(picks === 3, "the browse button did not open the picker");
 
+  // A file dropped anywhere but the two zones is a miss, and a browser answers
+  // a miss by navigating the tab to the file -- which throws away the city, the
+  // theme, the logo and every tuned setting in the session. Cancelled, never
+  // uploaded: landing outside the zone is not an instruction to use it.
+  const uploads = () => calls.filter((call) => call === "POST /api/logo").length;
+  const strays = uploads();
+  const missed = { name: "elsewhere.png", type: "image/png" };
+  check(fire(id("panel"), "dragover") === false,
+        "a dragover outside the drop zones was left to the browser");
+  check(fire(id("panel"), "drop", { dataTransfer: { files: [missed] } }) === false,
+        "a drop outside the drop zones was left to navigate the tab to the file");
+  await settle();
+  check(uploads() === strays, "a drop outside the drop zones uploaded the file");
+  check(id("logo-controls").hidden === true, "a stray drop installed a logo");
+
   // The stage is the discoverable drop target, and the browser hands over a
   // File the panel never parses -- it goes straight back out as multipart.
   const png = { name: "logo.png", type: "image/png" };

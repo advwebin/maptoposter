@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import Body, FastAPI, File, Form, Response, UploadFile
+from fastapi import Body, FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +23,7 @@ from ui.export import (
     safe_detail,
     safe_poster_path,
 )
-from ui.logo import validate_logo
+from ui.logo import MAX_LOGO_BYTES, oversize_error, validate_logo
 from ui.session import get_session
 from ui.settings import settings_response
 
@@ -296,7 +296,7 @@ def create_app() -> FastAPI:
                              "server": echo}, headers=NO_STORE)
 
     @app.post("/api/logo")
-    def upload_logo(file: UploadFile = File(...),
+    def upload_logo(request: Request, file: UploadFile = File(...),
                     force: str = Form(default="")) -> JSONResponse:
         """
         Take a logo file, or say exactly why not (§4.5).
@@ -307,6 +307,20 @@ def create_app() -> FastAPI:
         very-large-image warning, sent as a form field because it rides along
         with the same multipart body as the retry of the file itself.
         """
+        # The cap, answered off the declared length before the bytes are pulled
+        # into memory: without this a 200 MB upload is 200 MB of Python bytes,
+        # copied again by the probe, before anything says it was too big.
+        # Cheap refusal, not the check -- Content-Length can lie in either
+        # direction, so validate_logo still measures the blob it was handed.
+        # `force` is honoured here too: this is the one verdict "Use it anyway"
+        # exists for, and a guard that ignored it would make that button a dead
+        # end for exactly the files it is offered on. Content-Length also counts
+        # the multipart envelope, so a file within a few hundred bytes of the cap
+        # is refused a hair early -- the same recoverable verdict it would get
+        # for being a hair larger.
+        declared = request.headers.get("content-length", "")
+        if force != "true" and declared.isdigit() and int(declared) > MAX_LOGO_BYTES:
+            return JSONResponse(oversize_error(), status_code=400)
         session = get_session(app)
         try:
             upload, error = validate_logo(file.filename or "logo", file.file.read(),
