@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import layout
+from themes import contrast_ratio
 from ui import copy, session
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -359,6 +360,42 @@ def test_no_animation_declares_two_timing_functions():
                           lambda match: tokens.get(match.group(1), ""), shorthand)
         found = re.findall(TIMING, expanded)
         assert len(found) <= 1, f"{shorthand!r} expands to {expanded!r}"
+
+
+@pytest.mark.parametrize("theme,surfaces", [
+    ("light", ("--surface", "--surface-sunken")),
+    ("dark", ("--surface", "--surface-sunken")),
+])
+def test_secondary_ui_text_clears_wcag_aa_on_both_surfaces(theme, surfaces):
+    """
+    §6.1: the group labels and help text are the smallest type in the app (11px
+    and 12px), so they are exactly the text WCAG asks 4.5:1 of. `--text-faint`
+    shipped at 3.17:1 in light and 3.30:1 in dark -- a Lighthouse contrast
+    failure on every MAP DATA / SIZE / THEME label in the panel.
+
+    Both themes are checked because the audit only ever sees the one the page
+    happens to be in, and the app opens in dark.
+    """
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    if theme == "light":
+        block = re.search(r":root \{(.*?)\n\}", css, re.S).group(1)
+    else:
+        block = re.search(r':root\[data-theme="dark"\] \{(.*?)\n\}', css, re.S).group(1)
+
+    def token(name):
+        found = re.search(rf"{name}:\s*(#[0-9A-Fa-f]{{6}});", block)
+        assert found, f"{name} missing from the {theme} palette"
+        return found.group(1)
+
+    for ink in ("--text-muted", "--text-faint"):
+        for ground in surfaces:
+            ratio = contrast_ratio(token(ink), token(ground))
+            assert ratio >= 4.5, (
+                f"{theme}: {ink} {token(ink)} on {ground} {token(ground)} is {ratio:.2f}:1")
+    # The ramp still has to read as a ramp: faint sits between muted and the
+    # background, never past it.
+    assert (contrast_ratio(token("--text-faint"), token("--surface"))
+            < contrast_ratio(token("--text-muted"), token("--surface")))
 
 
 def test_the_export_bar_can_give_before_the_primary_action_leaves_the_screen():
