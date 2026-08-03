@@ -91,6 +91,8 @@ SPEC_COPY = {
         "Retry those layers",
         "Dismiss",
         "Update",
+        "Type a city, then load it.",
+        "Themes and sizes work right now — the map arrives when you load one.",
     ),
     "panel-mapdata.js": (
         "Takes about 20 seconds the first time. Cached after that.",
@@ -104,6 +106,8 @@ SPEC_COPY = {
         "Update map",
         "Loading…",
         "Use driving roads",
+        "Try one of these",
+        "Recently loaded",
     ),
 }
 
@@ -137,6 +141,29 @@ def test_messages_the_server_sends_are_not_also_written_in_the_client(message):
     joined = "\n".join(module.read_text(encoding="utf-8") for module in MODULES)
     assert message["title"] not in joined
     assert message["body"] not in joined
+
+
+TIMING = r"cubic-bezier|steps|ease-in-out|ease-out|ease-in|\bease\b|\blinear\b"
+
+
+def test_no_animation_declares_two_timing_functions():
+    """
+    Half the --motion-* tokens carry their easing (`160ms ease-out`) and half do
+    not (`1.2s`), so `animation: rise var(--motion-banner) ease-out` expands to
+    two timing functions -- an invalid shorthand, which the browser drops in
+    silence. The animation simply never plays and nothing anywhere says why.
+    """
+    css = _code((STATIC / "style.css").read_text(encoding="utf-8"))
+    tokens: dict[str, str] = {}
+    for name, value in re.findall(r"(--motion-[\w-]+):\s*([^;]+);", css):
+        # First definition wins: the later ones are the reduced-motion overrides,
+        # which strip the easing and would hide the bug.
+        tokens.setdefault(name, value)
+    for shorthand in re.findall(r"animation:\s*([^;]+);", css):
+        expanded = re.sub(r"var\((--[\w-]+)\)",
+                          lambda match: tokens.get(match.group(1), ""), shorthand)
+        found = re.findall(TIMING, expanded)
+        assert len(found) <= 1, f"{shorthand!r} expands to {expanded!r}"
 
 
 def test_no_input_grows_a_shadow_on_focus():

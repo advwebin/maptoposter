@@ -40,6 +40,18 @@ const ESCAPE = "Still going. Large areas with all road types can take a few minu
 const CANCELLED_TITLE = "Stopped waiting.";
 const cancelledBody = (place) =>
   `The download is finishing in the background — it'll be ready next time you load ${place}.`;
+// Also this file's own, and needed: §3.2's escape hatch cannot escape
+// immediately. One OSM job runs at a time -- Overpass grants two slots per IP
+// and the fetch pool already uses both -- so the switch is a promise about the
+// next moment, and a button that looks like it did nothing is worse than the
+// wait it was offered to end.
+const SWITCH_PENDING = "Switching when the current download stops.";
+
+// §3.1's empty state, verbatim from §5. It says the true thing about this app:
+// everything except the map already works.
+const EMPTY_HEADLINE = "Type a city, then load it.";
+const EMPTY_SUBLINE = "Themes and sizes work right now — the map arrives when you "
+  + "load one.";
 
 // The only error kinds that end a load. Everything else on the bus is a preview
 // or a settings failure, and answering one of those with a button that spends
@@ -88,6 +100,7 @@ export function mountStage(root) {
   let phase = "idle";           // idle | fetch | draw
   let visible = false;          // is the list actually on screen
   let cancelled = false;        // this browser stopped watching a job still running
+  let pendingSwitch = false;    // §3.2's escape hatch, waiting for the slot
   let showTimer = null;
   let ticker = null;
   let drawStartedAt = 0;
@@ -119,17 +132,31 @@ export function mountStage(root) {
     type: "button", id: "switch-drive", hidden: true,
     textContent: "Load driving roads instead",
     onclick: () => {
+      // The settings change lands now -- the panel and the next fetch both read
+      // it -- but the fetch itself cannot start while this job holds the slot.
       store.patchSettings({ network_type: "drive" });
       pushSettings().catch(() => {});
+      pendingSwitch = true;
+      paint();
     },
   });
+  const switchNote = el("p", { id: "switch-note", class: "help", hidden: true,
+                               textContent: SWITCH_PENDING });
   const cancelButton = el("button", { type: "button", id: "cancel-load",
                                       textContent: "Cancel", onclick: cancel });
   // One block, so §3.2's list sits centred on the stage where the poster was
   // rather than pinned to the left inset, while its own rows stay left-aligned.
   progress.replaceChildren(el("div", { class: "stage-block" },
                               [headline, list, bar, clock, reassurance, escapeButton,
-                               cancelButton]));
+                               switchNote, cancelButton]));
+
+  // §3.1: the stage is never empty -- the placeholder poster is a real render --
+  // but it does have to say what happens next.
+  const emptyState = el("div", { class: "stage-empty" }, [
+    el("p", { class: "headline", textContent: EMPTY_HEADLINE }),
+    el("p", { class: "help", textContent: EMPTY_SUBLINE }),
+  ]);
+  inner.append(emptyState);
 
   /* ----------------------------------------------------------- the render */
 
@@ -170,7 +197,8 @@ export function mountStage(root) {
     const late = phase === "fetch" && age >= ESCAPE_AT_MS;
     setText(reassurance, late ? ESCAPE
       : (phase === "fetch" && age >= REASSURE_AT_MS ? REASSURE : ""));
-    escapeButton.hidden = !late;
+    escapeButton.hidden = !late || pendingSwitch;
+    switchNote.hidden = !pendingSwitch;
   }
 
   // Painted on every store change as well as on the clock, because a layer that
@@ -253,6 +281,9 @@ export function mountStage(root) {
     // disabled and its button keeps saying Loading -- the job really is running.
     phase = "idle";
     cancelled = true;
+    // Giving up on the wait gives up on the switch too: starting a second
+    // twenty-second download for someone who just said stop is not an escape.
+    pendingSwitch = false;
     hideProgress();
     store.patchView({ watching: false });
     showNotice(CANCELLED_TITLE,
@@ -265,6 +296,7 @@ export function mountStage(root) {
     notice.hidden = true;
     phase = "fetch";
     cancelled = false;
+    pendingSwitch = false;
     // A feature-layer retry re-runs two queries against coordinates and a graph
     // the session already holds, so those rows start where they really are.
     const stages = layers
@@ -280,7 +312,9 @@ export function mountStage(root) {
       phase = "idle";
       hideProgress();
       store.patchView({ loading: false, watching: false });
-      showError(errorPayload(error));
+      // The request that failed is the one to try again -- a dead server or a
+      // 500 from /api/load says nothing about the settings endpoint.
+      showError(errorPayload(error), () => beginLoad({ layers }));
     });
   };
 
@@ -310,17 +344,14 @@ export function mountStage(root) {
     notice.hidden = false;
   }
 
-  function showError(payload) {
-    const retry = LOAD_ERROR_KINDS.has(payload.kind)
-      ? () => { messageBox.hidden = true; beginLoad(); }
-      // A transport or server failure did not come from the OSM job, so trying
-      // again means asking the server the question that failed rather than
-      // spending twenty seconds re-downloading a city.
-      : () => { messageBox.hidden = true; pushSettings().catch(() => {}); };
+  // `retry` is the caller's, because only the caller knows which request
+  // failed: the same "Studio isn't responding" payload means re-POST the load
+  // when /api/load produced it and re-POST the settings when the panel did.
+  function showError(payload, retry) {
     messageBox.replaceChildren(el("div", { class: "stage-block" }, [
       message(payload.title, payload.body),
       el("button", { type: "button", class: "primary", textContent: "Try again",
-                     onclick: retry }),
+                     onclick: () => { messageBox.hidden = true; retry(); } }),
       el("button", { type: "button", textContent: "Keep previous poster",
                      onclick: () => { messageBox.hidden = true; } }),
       payload.detail
@@ -380,8 +411,26 @@ export function mountStage(root) {
       if (partial.includes(layer)) stages[layer] = "failed";
       else if (!stages[layer]) stages[layer] = "done";
     });
-    cancelled = false;
     store.patchView({ loading: false, watching: false, stages });
+
+    // §3.2's escape hatch, delivered: the settings already say `drive`, and this
+    // is the moment the Overpass slot frees. One POST, and the new run takes
+    // over the stage the old one was using.
+    if (pendingSwitch) {
+      pendingSwitch = false;
+      beginLoad();
+      return;
+    }
+
+    if (cancelled) {
+      // The download finished and the cache is warm, which is exactly what the
+      // toast promised. It did not promise to swap the poster out from under
+      // someone who has already gone back to what they were doing -- the new
+      // map arrives on their next action, which is when they asked for it.
+      phase = "idle";
+      hideProgress();
+      return;
+    }
 
     if (visible) beginDraw(payload.edge_count);
     else { phase = "idle"; hideProgress(); }
@@ -405,13 +454,22 @@ export function mountStage(root) {
     if (LOAD_ERROR_KINDS.has(payload.kind)) {
       phase = "idle";
       cancelled = false;
+      // A job that failed is not a slot about to free for the switch: show the
+      // failure and let the user decide, rather than starting a second download
+      // into the same broken connection.
+      pendingSwitch = false;
       hideProgress();
       store.patchView({ loading: false, watching: false, error: payload });
     }
-    // §4.2: a geocode failure belongs under the field that caused it. The stage
-    // keeps whatever poster it had and says nothing.
+    // §4.2 and §4.7: a failure that names a field belongs under that field. The
+    // stage keeps whatever poster it had and says nothing.
     if (payload.field) return;
-    showError(payload);
+    showError(payload, LOAD_ERROR_KINDS.has(payload.kind)
+      ? () => beginLoad()
+      // A transport or server failure did not come from the OSM job, so trying
+      // again means asking the server the question that failed rather than
+      // spending twenty seconds re-downloading a city.
+      : () => pushSettings().catch(() => {}));
   });
 
   /* ------------------------------------------------- §3.6 the stale banner */
@@ -430,6 +488,11 @@ export function mountStage(root) {
     // the panel -- those are precisely what has changed.
     banner.hidden = !server.stale;
     if (server.stale) setText(bannerText, server.stale.body);
+    // §3.1: the invitation goes away the moment there is a real map to look at.
+    // The stage never scrolls, so the poster's own ceiling has to know this
+    // block is there -- otherwise the subline is simply cut off.
+    emptyState.hidden = Boolean(server.loaded);
+    inner.dataset.empty = String(!server.loaded);
     const format = server.settings?.format ?? "png";
     setText(caption, format === "png" ? PREVIEW_CAPTION
       : `Preview shown as PNG · ${format.toUpperCase()} exports as vector`);

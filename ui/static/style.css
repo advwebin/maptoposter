@@ -451,6 +451,41 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #city, #country, #latitude, #longitude { margin-bottom: var(--space-3); }
 .error-text { display: block; margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
 
+/* §2.1: coordinates are set, so these two no longer decide where the map is --
+   only what is printed on it. Muted rather than disabled: they are still the
+   fields you type the poster's title into. */
+#city[data-demoted="true"], #country[data-demoted="true"] {
+  color: var(--text-muted);
+  border-style: dashed;
+}
+
+#label-only-note { margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
+
+/* §3.1 suggestion and recent chips. Below the card, because they fill it. */
+.chips { margin-top: var(--space-4); }
+.chips > .field-label { display: block; margin-bottom: var(--space-2); }
+.chip-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.chip {
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  font-size: var(--size-help);
+  color: var(--text-muted);
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+
+.chip:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); }
+
+/* §3.1: the stage is never empty -- the placeholder poster is a real render of
+   the chosen theme and size -- so this says what is missing, not that nothing
+   is there. */
+.stage-empty { display: grid; gap: var(--space-2); justify-items: center;
+               max-width: 46ch; text-align: center; }
+
+/* The poster sizes itself against everything else in the stage inset, so while
+   the empty state is up it has to give that block its room back. */
+#stage-inner[data-empty="true"] { --caption-block: 120px; }
+
 .slider-row {
   display: flex;
   justify-content: space-between;
@@ -566,8 +601,11 @@ details .help { margin-top: var(--space-2); }
   color: var(--text-muted);
 }
 
-/* §6.4: banners enter with a 160 ms fade and a 4 px rise, and nothing else. */
-#stale-banner { animation: rise var(--motion-banner) ease-out; }
+/* §6.4: notices enter with a 160 ms fade and a 4 px rise, and nothing else.
+   --motion-banner carries its own easing, exactly like --motion-sweep, so a
+   second timing function here would make the whole shorthand invalid and the
+   animation would be dropped without a word. */
+#stale-banner, #partial-notice { animation: rise var(--motion-banner); }
 
 @keyframes rise {
   from { opacity: 0; transform: translate(-50%, 4px); }

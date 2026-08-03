@@ -22,6 +22,16 @@ const REASON_LOADING = "This map is already loading.";
 const REASON_COORDS = "Fix the coordinates first.";
 const REASON_FRESH = "This map is already loaded.";
 
+// §2.1: with both coordinates set the geocoder is never consulted, so the two
+// text fields stop deciding where the map is and only decide what is printed on
+// it. §5 has no wording for saying so; leaving it unsaid would make the city
+// field look broken.
+const LABEL_ONLY = "Used as the printed label only, while coordinates are set.";
+
+// §3.1's two chip headings, verbatim.
+const SUGGESTIONS_HEADING = "Try one of these";
+const RECENTS_HEADING = "Recently loaded";
+
 const clampDistance = (value) =>
   Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, Math.round(Number(value) || 0)));
 
@@ -55,6 +65,8 @@ export function mountMapData(root) {
                                      oninput: (e) => commit({ country: e.target.value }) });
   const geocodeError = el("div", { id: "geocode-error", class: "error-text",
                                    hidden: true });
+  const labelOnly = el("p", { id: "label-only-note", class: "help", hidden: true,
+                              textContent: LABEL_ONLY });
 
   const enterLoads = (event) => {
     // §3.2: Enter here loads. ⌘↵ is export and is never bound in this card.
@@ -107,15 +119,23 @@ export function mountMapData(root) {
   const nudge = el("div", { id: "large-area-notice", class: "notice", hidden: true },
                    [nudgeTitle, " ", nudgeBody, ...nudgeButtons]);
 
+  // Editing a coordinate retires the load job's verdict on it: that verdict was
+  // about the text that is no longer there.
   const latInput = el("input", {
     id: "latitude", type: "text", placeholder: "38.7077 or 38°42'27\"N",
     "aria-describedby": "latitude-error",
-    oninput: (e) => commit({ latitude: e.target.value || null }),
+    oninput: (e) => {
+      coordinateError = null;
+      commit({ latitude: e.target.value || null });
+    },
   });
   const lonInput = el("input", {
     id: "longitude", type: "text", placeholder: "-9.1366 or 9°08'12\"W",
     "aria-describedby": "longitude-error",
-    oninput: (e) => commit({ longitude: e.target.value || null }),
+    oninput: (e) => {
+      coordinateError = null;
+      commit({ longitude: e.target.value || null });
+    },
   });
   const latError = el("p", { id: "latitude-error", class: "error-text", hidden: true });
   const lonError = el("p", { id: "longitude-error", class: "error-text", hidden: true });
@@ -175,7 +195,7 @@ export function mountMapData(root) {
        [el("span", { class: "group-label", textContent: "Map data" }), dot]),
     el("label", { class: "field-label", for: "city", textContent: "City" }), cityInput,
     el("label", { class: "field-label", for: "country", textContent: "Country" }),
-    countryInput, geocodeError,
+    countryInput, labelOnly, geocodeError,
     el("div", { class: "slider-row" },
        [el("label", { class: "field-label", for: "distance", textContent: "Area" }),
         distanceValue]),
@@ -183,7 +203,38 @@ export function mountMapData(root) {
     coords, roads,
     loadButton, loadHelp, loadReason,
   ]);
-  root.replaceChildren(card);
+  // §3.1: a chip fills the fields and moves focus to Load city. It never loads
+  // by itself -- a click that looks like a filter must not turn out to have been
+  // a twenty-second commitment.
+  const chipButtons = [];
+  const pick = (entry) => {
+    const patch = { city: entry.city, country: entry.country };
+    if (entry.distance) patch.distance = clampDistance(entry.distance);
+    commit(patch);
+    loadButton.focus();
+  };
+  const chipRow = (heading, entries, label) => {
+    if (!entries || !entries.length) return null;
+    const buttons = entries.map((entry) => el("button", {
+      type: "button", class: "chip", textContent: label(entry),
+      onclick: () => pick(entry),
+    }));
+    chipButtons.push(...buttons);
+    return el("div", { class: "chips" }, [
+      el("p", { class: "field-label", textContent: heading }),
+      el("div", { class: "chip-row" }, buttons),
+    ]);
+  };
+
+  const bootstrap = store.get().bootstrap ?? {};
+  root.replaceChildren(...[
+    card,
+    chipRow(SUGGESTIONS_HEADING, bootstrap.suggestions,
+            (entry) => `${entry.city} · ${km(entry.distance)}`),
+    // §3.1: no cache, no recents, no block. An empty state for an empty state
+    // is clutter, so this one simply does not render.
+    chipRow(RECENTS_HEADING, bootstrap.recents, (entry) => entry.city),
+  ].filter(Boolean));
 
   // ⌘L / Ctrl+L, one of §7's three shortcuts. Bound here because this is the
   // field it names.
@@ -196,6 +247,10 @@ export function mountMapData(root) {
   });
 
   /* ----------------------------------------------------------- the render */
+
+  // The load job's verdict on a coordinate, which arrives on the bus rather than
+  // in a settings echo. Cleared when the next run starts.
+  let coordinateError = null;
 
   const fieldError = (node, input, error) => {
     node.hidden = !error;
@@ -239,9 +294,23 @@ export function mountMapData(root) {
       button.setAttribute("tabindex", selected ? "0" : "-1");
     });
 
+    // The settings echo is the authority, with the load job's own verdict as a
+    // fallback: /api/load can fail on a coordinate the panel has not re-posted.
     const errors = server?.errors ?? [];
-    fieldError(latError, latInput, errors.find((e) => e.field === "latitude"));
-    fieldError(lonError, lonInput, errors.find((e) => e.field === "longitude"));
+    const errorFor = (field) => errors.find((e) => e.field === field)
+      ?? (coordinateError?.field === field ? coordinateError : undefined);
+    fieldError(latError, latInput, errorFor("latitude"));
+    fieldError(lonError, lonInput, errorFor("longitude"));
+
+    // §2.1: with both coordinates set the city lookup is skipped entirely, so
+    // the two fields are demoted to what they still do -- print a label.
+    const byCoords = Boolean((s.latitude || "").trim() && (s.longitude || "").trim());
+    labelOnly.hidden = !byCoords;
+    [cityInput, countryInput].forEach((node) => {
+      node.dataset.demoted = String(byCoords);
+      if (byCoords) node.setAttribute("aria-describedby", "label-only-note");
+      else node.removeAttribute("aria-describedby");
+    });
 
     // §2.1: the nudge is dismissible and stays dismissed for the session.
     const large = (server?.notices ?? []).find((notice) => notice.kind === "large_area");
@@ -268,12 +337,15 @@ export function mountMapData(root) {
     // §4.7: one OSM job may be in flight, so the whole card goes quiet for the
     // duration. Everything outside it stays live -- that is the point of it.
     [cityInput, countryInput, rangeInput, numberInput, latInput, lonInput,
-     ...networkButtons, ...nudgeButtons].forEach((node) => {
+     ...networkButtons, ...nudgeButtons, ...chipButtons].forEach((node) => {
       node.disabled = view.loading;
     });
 
     // §4.2's message is about the attempt that just failed; a new one clears it.
-    if (view.loading) geocodeError.hidden = true;
+    if (view.loading) {
+      geocodeError.hidden = true;
+      coordinateError = null;
+    }
   }
 
   /* ----------------------------------------------------------- the events */
@@ -290,9 +362,18 @@ export function mountMapData(root) {
     const payload = event.detail ?? {};
     // §4.2: geocoding failed on what was typed, so it is answered where it was
     // typed -- never as a toast, and never on the stage.
-    if (payload.field !== "country") return;
-    geocodeError.replaceChildren(message(payload.title, payload.body), openCoords);
-    geocodeError.hidden = false;
+    if (payload.field === "country") {
+      geocodeError.replaceChildren(message(payload.title, payload.body), openCoords);
+      geocodeError.hidden = false;
+      return;
+    }
+    // §4.7, the same rule for the other two fields that can be wrong. The stage
+    // deliberately shows nothing for these, so without this the job would end in
+    // silence.
+    if (payload.field === "latitude" || payload.field === "longitude") {
+      coordinateError = payload;
+      render(store.get());
+    }
   });
 
   // A load that worked answers the failed one. An export finishing says nothing

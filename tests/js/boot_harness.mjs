@@ -291,8 +291,9 @@ const BOOTSTRAP = {
   presets: [{ key: "a3", label: "A3", band: "print", width_px: 3508, height_px: 4961 }],
   fonts: ["Roboto (bundled)"],
   logo_positions: ["above-title"],
-  suggestions: [],
-  recents: [],
+  suggestions: [{ city: "Venice", country: "Italy", distance: 4000 },
+                { city: "Paris", country: "France", distance: 10000 }],
+  recents: [{ city: "Lisbon", country: "Portugal" }],
   cache_bytes: 0,
   posters_dir: "/tmp/posters",
   defaults: { city: "", country: "", theme: "terracotta", preset: "a3" },
@@ -361,6 +362,24 @@ try {
         `distance caption: ${textOf("distance-caption")}`);
   check(id("distance-value").textContent === "18,000 m",
         `area value: ${id("distance-value").textContent}`);
+
+  /* --- §3.1 chips ---------------------------------------------------------- */
+
+  const chips = document.querySelectorAll(".chip").map((node) => node.textContent);
+  check(chips[0] === "Venice · 4 km", `first chip: ${JSON.stringify(chips[0])}`);
+  check(chips.includes("Lisbon"), `recents chip missing: ${JSON.stringify(chips)}`);
+  const empty = document.querySelector(".stage-empty");
+  check(empty !== null && empty.hidden === false, "the empty state never showed");
+
+  document.querySelectorAll(".chip").find((node) => node.textContent === "Venice · 4 km")
+    .click();
+  await settle();
+  check(city.value === "Venice" && country.value === "Italy",
+        `chip did not fill the fields: ${city.value} / ${country.value}`);
+  check(id("distance-value").textContent === "4,000 m",
+        `chip did not carry its distance: ${id("distance-value").textContent}`);
+  check(document.activeElement === load, "focus never moved to Load city");
+  check(!calls.includes("POST /api/load"), "a chip started a load by itself");
 
   city.value = "Venice";
   fire(city, "input");
@@ -449,6 +468,7 @@ try {
   await settle();
   check(id("stale-banner").hidden === true, "a fresh map raised the stale banner");
   check(load.textContent === "Update map", `fresh-map label: ${load.textContent}`);
+  check(empty.hidden === true, "the empty state survived a loaded map");
 
   server.needs_fetch = true;
   server.stale = { title: "", body: "Showing Venice at 2 km. Your changes need a new download." };
@@ -475,6 +495,49 @@ try {
   check(progress.hidden === true, "an everything-cached load still flashed the list");
   check(id("partial-notice").hidden === true, "a clean load left a partial-data notice");
 
+  /* --- §3.2 escape hatch: the switch waits for the Overpass slot ---------- */
+
+  const loadCount = () => calls.filter((call) => call === "POST /api/load").length;
+  const previewCount = () => calls.filter((call) => call === "POST /api/preview").length;
+  const beforeSwitch = loadCount();
+  load.click();
+  await settle(450);
+  check(progress.hidden === false, "the third load never showed its list");
+  // Hidden until 45 s in a browser; clicking it here tests the wiring, which is
+  // the part that was doing nothing.
+  id("switch-drive").click();
+  await settle();
+  check(server.settings.network_type === "drive",
+        "the escape hatch never switched the roads");
+  check(id("switch-note").hidden === false,
+        "the escape hatch said nothing about waiting for the slot");
+  check(loadCount() === beforeSwitch + 1,
+        "the escape hatch started a second job while the first held the slot");
+  sse.emit("done", { kind: "load", run_id: 3, label: "Venice, Italy", edge_count: 90,
+                     partial: [] });
+  await settle();
+  check(loadCount() === beforeSwitch + 2, "the switch never started when the slot freed");
+
+  /* --- Cancel: the download finishes, the poster does not change ---------- */
+
+  await settle(450);
+  check(progress.hidden === false, "the switched load never showed its list");
+  id("cancel-load").click();
+  await settle();
+  check(progress.hidden === true, "Cancel left the progress list up");
+  check(id("partial-notice").textContent.includes("Stopped waiting."),
+        `cancel toast: ${id("partial-notice").textContent}`);
+  check(id("city").disabled === true,
+        "Cancel re-enabled the card while the job still held the slot");
+  const previews = previewCount();
+  sse.emit("done", { kind: "load", run_id: 4, label: "Venice, Italy", edge_count: 90,
+                     partial: [] });
+  await settle(300);
+  check(previewCount() === previews, "a cancelled load swapped the poster anyway");
+  check(id("partial-notice").textContent.includes("Stopped waiting."),
+        "the cancel toast was replaced by the job it warned about");
+  check(id("city").disabled === false, "the card stayed disabled after the job ended");
+
   /* --- errors ------------------------------------------------------------ */
 
   sse.emit("error", { kind: "geocode", field: "country", run_id: 2,
@@ -496,6 +559,21 @@ try {
         `stage message: ${id("stage-message").textContent}`);
   check(id("stage-message").textContent.includes("HTTP 429"), "the details were dropped");
 
+  /* --- §2.1 label-only demotion ------------------------------------------ */
+
+  const typeCoords = async (lat, lon) => {
+    id("latitude").value = lat;
+    fire(id("latitude"), "input");
+    id("longitude").value = lon;
+    fire(id("longitude"), "input");
+    await settle();
+  };
+  await typeCoords("45.4372", "12.3346");
+  check(id("city").dataset.demoted === "true", "the city field was never demoted");
+  check(id("label-only-note").hidden === false, "the label-only note never appeared");
+  check(id("city").getAttribute("aria-describedby") === "label-only-note",
+        "the demotion was visual only");
+
   /* --- validation errors land on their own field ------------------------- */
 
   server.errors = [{ field: "latitude", kind: "validation", title: "That isn't a latitude.",
@@ -506,7 +584,24 @@ try {
   check(id("latitude-error").hidden === false, "the latitude error never rendered");
   check(id("latitude-error").textContent.includes("That isn't a latitude"),
         `latitude error: ${id("latitude-error").textContent}`);
-  check(id("latitude").getAttribute("aria-invalid") === "true", "the field was never marked invalid");
+  check(id("latitude").getAttribute("aria-invalid") === "true",
+        "the field was never marked invalid");
+  check(load.disabled === true, "Load stayed pressable with an unreadable coordinate");
+
+  // The same failure arriving from the load job rather than a settings echo.
+  server.errors = [];
+  sse.emit("error", { kind: "coordinates", field: "longitude", run_id: 5,
+                      title: "That isn't a longitude.",
+                      body: "Use -9.1366 or 9°08'12\"W." });
+  await settle();
+  check(id("longitude-error").hidden === false,
+        "a coordinates failure from the load job showed nowhere");
+  check(id("stage-message").textContent.includes("longitude") === false,
+        "a field failure took over the stage");
+
+  await typeCoords("", "");
+  check(id("city").dataset.demoted === "false", "the demotion never lifted");
+  check(id("longitude-error").hidden === true, "the coordinate error outlived its text");
 
   console.log("requests:", calls.join(", "));
 } catch (error) {
