@@ -205,9 +205,12 @@ exceptions surface as a generic stage error, never a silent hang.
 - **Server tests:** pytest + FastAPI TestClient, pipeline mocked — settings validation
   matrix (caps, DPI, pixel/inch precedence), `needs_fetch` truth table, over-fetch key math,
   newest-wins queue behavior, logo upload validation, export path confinement.
-- **Frontend:** no JS framework, no JS unit harness; correctness rides on server tests +
-  one scripted browser smoke test (chrome-devtools: load app, set city from a cached
-  fixture, switch theme, drag logo, export) at the end of the branch.
+- **Frontend:** no JS framework, no npm; correctness rides on server tests, a stubbed-DOM
+  boot harness (plain node, ~90 lines of DOM/fetch/EventSource stubs that execute `boot()`
+  and fail on unresolved symbols or boot-order regressions — added after `node --check`
+  passed a file that could not boot), and one scripted browser smoke test (chrome-devtools:
+  load app, set city from a cached fixture, switch theme, drag logo, export) at the end of
+  the branch.
 - **Visual verification:** before/after renders for A1 (large + small), A3/A5 (green
   visibility on default theme), plus one full Studio export compared against the CLI output
   for identical settings.
