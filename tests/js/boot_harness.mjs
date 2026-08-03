@@ -1088,6 +1088,15 @@ try {
         "the default anchor was never checked");
   check(anchorAt("above-title").getAttribute("tabindex") === "0",
         "the anchor group has no tab stop");
+  // §2.5: the schematic keeps the poster's shape, but it is sized from a height
+  // cap rather than from the panel's width -- at full width an A3 portrait ran
+  // 479 px tall and pushed the two sliders below it off the fold. Capping the
+  // width is what preserves the shape: aspect-ratio derives the height from it.
+  check(id("logo-anchors").style.aspectRatio === "3508 / 4961",
+        `picker aspect: ${id("logo-anchors").style.aspectRatio}`);
+  check(id("logo-anchors").style.width === `${200 * (3508 / 4961)}px`,
+        `picker width: ${id("logo-anchors").style.width}`);
+
   check(id("logo-size").value === "12" && id("logo-opacity").value === "100",
         `sliders opened at ${id("logo-size").value} / ${id("logo-opacity").value}`);
   check(textOf("logo-size-value") === "12% of poster",

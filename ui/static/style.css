@@ -777,8 +777,13 @@ details .help { margin-top: var(--space-2); }
 
 /* aspect-ratio is a fallback only -- panel-logo.js overwrites it from the
    resolved poster dimensions on every settings response. */
+/* panel-logo.js sets the width from the poster's aspect and a height cap, so the
+   schematic never grows tall enough to push the sliders under it off the fold.
+   max-width keeps a very wide poster inside the panel; centred, because a
+   drawing narrower than its column reads as a drawing, not a stray control. */
 #logo-anchors { position: relative; display: grid; aspect-ratio: 3 / 4;
                 grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr);
+                max-width: 100%; margin-inline: auto;
                 border: 1px solid var(--line); border-radius: var(--radius-control); }
 #logo-anchors [data-anchor] { width: 12px; height: 12px; border-radius: 50%;
                               justify-self: center; align-self: center; padding: 0; }

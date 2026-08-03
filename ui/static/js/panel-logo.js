@@ -15,6 +15,15 @@ const ANCHOR_LABELS = {
   "bottom-right": "Bottom right",
 };
 
+// The picker is a schematic, not a second preview: at full panel width a
+// portrait poster made it 479 px tall, which pushed Width and Opacity -- the
+// controls most people reach for straight after dropping a logo -- off the
+// bottom of the panel. Capping the *width* rather than the height is what keeps
+// the drawing honest: aspect-ratio then derives the height, so the shape stays
+// exactly the poster's in both orientations, and a landscape poster (whose
+// width is clamped by the panel first) is left as it already was.
+const PICKER_MAX_HEIGHT = 200;
+
 // DOM order for the radiogroup, spatially arranged (§7), and the grid the arrow
 // keys navigate. The cells are the picker's own layout rather than the true
 // anchor centres: the picker draws dots on a schematic, so its arrows have to
@@ -324,6 +333,8 @@ export function mountLogo(root) {
     if (!server) return;
     // §2.5: the picker is a scale drawing of the poster, so it reshapes with it.
     picker.style.aspectRatio = `${server.width_px} / ${server.height_px}`;
+    picker.style.width =
+      `${PICKER_MAX_HEIGHT * (server.width_px / server.height_px)}px`;
 
     const selected = s.logo_position;
     radios.forEach((radio) => {
