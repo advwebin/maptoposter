@@ -89,7 +89,7 @@ export const api = {
   events(handler) {
     const source = new EventSource("/api/events");
     const names = ["geocode_start", "geocode_done", "fetch_start", "fetch_layer_done",
-                   "render_start", "save_start", "done", "error"];
+                   "render_start", "save_start", "font_error", "done", "error"];
     names.forEach((name) => {
       source.addEventListener(name, (event) => {
         let payload;

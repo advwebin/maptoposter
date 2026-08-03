@@ -11,7 +11,7 @@ import osmnx as ox
 from lat_lon_parser import parse
 from matplotlib.figure import Figure
 
-from font_management import load_fonts
+from font_management import download_google_font, load_fonts
 from layout import LogoSpec
 from osm_fetch import (
     PARK_TAGS,
@@ -390,6 +390,19 @@ class StudioSession:
         load_fonts downloads up to three weights with a 10 s timeout and falls
         back to Roboto on failure; the UI must never claim a font it isn't
         using, so a failure is recorded and surfaced.
+
+        Which is why the download is called directly. load_fonts swallows the
+        failure -- it returns the bundled Roboto for a family that does not
+        exist on Google Fonts, and returns None only when the repo's own font
+        files are missing -- so asking it would leave §4.6's message
+        unreachable and the select claiming a font nothing is drawn in.
+
+        The failure is also announced on the bus. This runs on the render
+        worker, several seconds after the settings POST that asked for the
+        family has already been answered, so the echo the panel is holding
+        cannot know about it -- and nothing else would make the panel re-ask.
+        The family is carried with the verdict because the user may have moved
+        on to another one while the download was timing out.
         """
         s = settings if settings is not None else self.settings
         family = s.font_family
@@ -397,20 +410,32 @@ class StudioSession:
             if family == self._font_family:
                 return self.fonts
             self._font_error = None
-            if not family or family == BUNDLED_FAMILY:
+            # "Roboto" is the bundled family under its own name, and
+            # load_fonts has always treated it as local rather than fetching
+            # the Google copy of it.
+            if not family or family == BUNDLED_FAMILY or family.lower() == "roboto":
                 self.fonts = load_fonts()
             else:
-                fonts = load_fonts(family)
+                fonts = download_google_font(family)
                 if fonts is None:
-                    self._font_error = copy.formatted(copy.FONT_NOT_FOUND,
-                                                      family=family)
+                    self._font_error = {"family": family,
+                                        **copy.formatted(copy.FONT_NOT_FOUND,
+                                                         family=family)}
                     fonts = load_fonts()
                 self.fonts = fonts
             self._font_family = family
-            return self.fonts
+            failure = self._font_error
+            resolved = self.fonts
+        # Outside the lock: publish() takes the bus lock and hands the frame to
+        # every open stream, and no other order of those two locks exists.
+        if failure is not None:
+            self.publish("font_error", dict(failure))
+        return resolved
 
     def font_error(self) -> dict | None:
-        return self._font_error
+        """The last font failure, with the family it was about (§4.6)."""
+        with self._font_lock:
+            return None if self._font_error is None else dict(self._font_error)
 
     def set_logo(self, upload: LogoUpload | None) -> None:
         """

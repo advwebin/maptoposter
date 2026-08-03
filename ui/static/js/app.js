@@ -2,6 +2,9 @@ import { api } from "./api.js";
 import { createStore, DEFAULTS, debounce } from "./store.js";
 import { thousands } from "./format.js";
 import { mountMapData } from "./panel-mapdata.js";
+import { mountSize } from "./panel-size.js";
+import { mountText } from "./panel-text.js";
+import { mountTheme } from "./panel-theme.js";
 import { mountStage } from "./stage.js";
 
 export const store = createStore();
@@ -379,6 +382,9 @@ async function boot() {
   // themselves from the studio:settings event it fires. ---
   mountStage(el("stage"));
   mountMapData(el("group-mapdata"));
+  mountSize(el("group-size"));
+  mountTheme(el("group-theme"));
+  mountText(el("group-text"));
 
   store.patchView({ booted: true });
   try {

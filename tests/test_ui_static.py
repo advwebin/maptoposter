@@ -109,6 +109,41 @@ SPEC_COPY = {
         "Try one of these",
         "Recently loaded",
     ),
+    "panel-size.js": (
+        "Custom…",
+        "Swap width and height",
+        "Approximate — inch sizes are trimmed to the artwork, so the final file is "
+        "usually a few pixels off. Use pixel sizes if you need an exact number.",
+        "Vector formats don't use DPI — they scale to any size.",
+        "Output DPI",
+        "Pixels",
+        "Inches",
+        "Print",
+        "Screen",
+        "Social",
+    ),
+    "panel-theme.js": (
+        "Theme",
+        # §4.7's footnote. The count and the filenames are the server's.
+        "couldn't be read — ",
+    ),
+    "panel-text.js": (
+        "Title block",
+        "Bottom",
+        "Top",
+        "None",
+        "Wallpaper mode — the map fills the whole poster.",
+        "Changes only what's printed on the poster. The map stays where it is — "
+        "useful for local spellings, like リスボン or Lisboa.",
+        "No text to rename in wallpaper mode.",
+        "Rename the labels",
+        "Custom family name…",
+        "Google Fonts family",
+        "e.g. Josefin Sans",
+        "City label",
+        "Country label",
+        "Roboto (bundled)",
+    ),
 }
 
 

@@ -396,6 +396,10 @@ def settings_response(session) -> dict:
         "layout": resolved.layout,
         "dpi_enabled": resolved.dpi_enabled,
         "above_title_enabled": resolved.above_title_enabled,
+        # §4.6: the durable half of the font verdict. The timely half is the
+        # font_error event -- the download happens on the render worker, long
+        # after the POST that asked for the family was answered.
+        "font_error": session.font_error(),
         "distance_caption": distance_caption(s.distance),
         "fetch_radius": fetch_radius(s, resolved.size),
         "needs_fetch": session.needs_fetch(),

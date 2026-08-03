@@ -146,9 +146,14 @@ CANCELLED = {
     "body": "The download is finishing in the background — it'll be ready next time "
             "you load {city}.",
 }
+# Documented deviation from §3.5/§5, which both say "bottom centre".
+# layout.LOGO_POSITIONS has no bottom-center anchor, so session.FALLBACK_ANCHOR
+# is "bottom-left" -- the closest thing the pipeline can actually express. A
+# notice that names a place the logo did not go is worse than a corrected one:
+# the whole point of this sentence is to tell the user where to look for it.
 LOGO_ANCHOR_MOVED = {
     "title": "",
-    "body": 'Moved to bottom centre — "Above title" needs the title at the bottom.',
+    "body": 'Moved to bottom left — "Above title" needs the title at the bottom.',
 }
 
 # §2.1 -- upper bound (exclusive) -> caption. None means "everything above".

@@ -38,7 +38,19 @@ class Element {
     this.children = [];
     this.parentNode = null;
     this.attributes = new Map();
-    this.dataset = {};
+    // A browser keeps dataset and the data-* attributes in step in both
+    // directions, so `node.dataset.preset = "a3"` is matched by
+    // `[data-preset="a3"]`. Without the write-through, a selector over
+    // something this app set through dataset finds nothing -- and finds it
+    // quietly, which is the failure mode a test double must not have.
+    this.dataset = new Proxy({}, {
+      set: (target, key, value) => {
+        target[key] = String(value);
+        const name = `data-${String(key).replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+        this.attributes.set(name, String(value));
+        return true;
+      },
+    });
     this.style = {};
     this.hidden = false;
     this.disabled = false;
@@ -131,7 +143,11 @@ class Element {
       if (part.startsWith("#")) return this.id === part.slice(1);
       if (part.startsWith(".")) return this.classList.contains(part.slice(1));
       if (part.startsWith("[")) {
-        const [, name, , value] = /\[([^=\]]+)(=("?)([^\]"]*)\3)?\]/.exec(part) ?? [];
+        // Groups: 1 name, 2 the whole `=value`, 3 the quote character if any,
+        // 4 the value. Reading group 3 as the value made every `[a=b]` selector
+        // match nothing, silently, which is the worst way for a test double to
+        // be wrong.
+        const [, name, , , value] = /\[([^=\]]+)(=("?)([^\]"]*)\3)?\]/.exec(part) ?? [];
         if (value === undefined) return this.attributes.has(name);
         return this.getAttribute(name) === value;
       }
@@ -240,6 +256,10 @@ const document = {
     return documentElement.querySelector(`#${id}`);
   },
   createElement: (tag) => new Element(tag),
+  // The paint chips are SVG, and an SVG element is an Element with a namespace
+  // this stub has no use for: what matters here is that the chip is built node
+  // by node rather than out of a string.
+  createElementNS: (_ns, tag) => new Element(tag),
   createTextNode: (data) => new Text(data),
   querySelector: (selector) => documentElement.querySelector(selector),
   querySelectorAll: (selector) => documentElement.querySelectorAll(selector),
@@ -285,11 +305,45 @@ globalThis.URL.revokeObjectURL = () => {};
 
 /* ------------------------------------------------------------- the server */
 
+// Eleven colour keys, because paintChip reads seven of them and a chip built
+// from an empty object would prove nothing about the one it draws in a browser.
+const COLORS = {
+  bg: "#F5EDE4", text: "#8B4513", gradient_color: "#F5EDE4", water: "#A8C5D6",
+  parks: "#C9D9C0", road_motorway: "#C1440E", road_primary: "#D2691E",
+  road_secondary: "#CD853F", road_tertiary: "#DEB887", road_residential: "#E8C9A0",
+  road_default: "#E8C9A0",
+};
+
 const BOOTSTRAP = {
-  themes: [{ key: "terracotta", name: "Terracotta", description: "", colors: {} }],
-  theme_errors: [],
-  presets: [{ key: "a3", label: "A3", band: "print", width_px: 3508, height_px: 4961 }],
-  fonts: ["Roboto (bundled)"],
+  themes: [
+    { key: "terracotta", name: "Terracotta",
+      description: "Mediterranean warmth - burnt orange and clay tones on cream",
+      colors: COLORS, check_color: "#000000" },
+    { key: "noir", name: "Noir",
+      description: "Pure black background with white/gray roads",
+      colors: { ...COLORS, bg: "#000000" }, check_color: "#FFFFFF" },
+    { key: "blueprint", name: "Blueprint", description: "White lines on drafting blue",
+      colors: { ...COLORS, bg: "#0B3D6B" }, check_color: "#FFFFFF" },
+  ],
+  theme_errors: [{ file: "mytheme.json", message: "missing key 'water'" }],
+  presets: [
+    { key: "a4", label: "A4", band: "print", width_px: 2480, height_px: 3508 },
+    { key: "a3", label: "A3", band: "print", width_px: 3508, height_px: 4961 },
+    { key: "a2", label: "A2", band: "print", width_px: 4961, height_px: 7016 },
+    { key: "18x24", label: "18×24", band: "print", width_px: 5400, height_px: 7200 },
+    { key: "24x36", label: "24×36", band: "print", width_px: 7200, height_px: 10800 },
+    { key: "mobile", label: "Mobile", band: "screen", width_px: 1080, height_px: 1920 },
+    { key: "hd", label: "HD", band: "screen", width_px: 1920, height_px: 1080 },
+    { key: "4k", label: "4K", band: "screen", width_px: 3840, height_px: 2160 },
+    { key: "4k-portrait", label: "4K portrait", band: "screen",
+      width_px: 2160, height_px: 3840 },
+    { key: "square", label: "Square", band: "screen", width_px: 2048, height_px: 2048 },
+    { key: "instagram-post", label: "IG post", band: "social",
+      width_px: 1080, height_px: 1350 },
+    { key: "instagram-story", label: "IG story", band: "social",
+      width_px: 1080, height_px: 1920 },
+  ],
+  fonts: ["Roboto (bundled)", "Inter", "Noto Sans JP"],
   logo_positions: ["above-title"],
   suggestions: [{ city: "Venice", country: "Italy", distance: 4000 },
                 { city: "Paris", country: "France", distance: 10000 }],
@@ -304,11 +358,42 @@ const BOOTSTRAP = {
 const server = {
   settings: { ...BOOTSTRAP.defaults, distance: 18000, network_type: "all", format: "png",
               latitude: null, longitude: null },
-  width_px: 3508, height_px: 4961, dpi: 300, exact_pixels: false, aspect: 0.707,
+  width_px: 3508, height_px: 4961, dpi: 300, exact_pixels: true, aspect: 0.707,
   errors: [], notices: [], layout: null, dpi_enabled: true, above_title_enabled: true,
+  font_error: null,
   distance_caption: "Whole metro area — Tokyo, Mumbai", fetch_radius: 8000,
   needs_fetch: true, loading: false, loaded: null, stale: null,
 };
+
+// A stand-in for ui.settings.resolve_settings, small enough to read and honest
+// about the one thing the size panel is not allowed to work out for itself:
+// what will actually be exported. Precedence is the real one, pixels > preset >
+// inches, and only the inches path is inexact.
+function resolveSize() {
+  const s = server.settings;
+  const dpi = Number(s.dpi) || 300;
+  let width;
+  let height;
+  if (s.pixels_w || s.pixels_h) {
+    [width, height] = [s.pixels_w || 1, s.pixels_h || 1];
+    server.exact_pixels = true;
+  } else if (s.preset) {
+    const preset = BOOTSTRAP.presets.find((entry) => entry.key === s.preset);
+    [width, height] = [preset.width_px, preset.height_px];
+    server.exact_pixels = true;
+  } else {
+    [width, height] = [Math.round((s.width_in ?? 12) * dpi),
+                       Math.round((s.height_in ?? 16) * dpi)];
+    server.exact_pixels = false;
+  }
+  if ((s.orientation === "portrait" && width > height)
+      || (s.orientation === "landscape" && height > width)) {
+    [width, height] = [height, width];
+  }
+  server.width_px = width;
+  server.height_px = height;
+  server.dpi = dpi;
+}
 
 const calls = [];
 globalThis.fetch = async (url, options) => {
@@ -318,6 +403,7 @@ globalThis.fetch = async (url, options) => {
     // The echo is the server's, not the client's draft -- but it agrees with the
     // draft here, because the real one normalises rather than invents.
     Object.assign(server.settings, JSON.parse(options.body));
+    resolveSize();
     return { ok: true, status: 200, json: async () => structuredClone(server) };
   }
   if (url === "/api/preview") {
@@ -602,6 +688,194 @@ try {
   await typeCoords("", "");
   check(id("city").dataset.demoted === "false", "the demotion never lifted");
   check(id("longitude-error").hidden === true, "the coordinate error outlived its text");
+
+  /* --- the shared segmented control -------------------------------------- */
+
+  const roads = document.querySelectorAll("#network-type [role=radio]");
+  check(roads.length === 4, `roads options: ${roads.length}`);
+  // The §3.2 escape hatch switched to driving roads earlier in this run.
+  check(roads[1].getAttribute("aria-checked") === "true", "the roads control lost its state");
+  check(roads[1].getAttribute("tabindex") === "0", "the roads group has no tab stop");
+  fire(roads[1], "keydown", { key: "ArrowRight" });
+  await settle();
+  check(server.settings.network_type === "bike", "arrowing the roads control changed nothing");
+  check(document.activeElement === roads[2], "the roads selection left focus behind");
+  roads[0].click();
+  await settle();
+  check(server.settings.network_type === "all", "clicking a roads option changed nothing");
+
+  /* --- §2.2 size ---------------------------------------------------------- */
+
+  const settingsCount = () => calls.filter((call) => call === "POST /api/settings").length;
+  const preset = (key) => document.querySelector(`[data-preset="${key}"]`);
+
+  check(document.querySelectorAll(".size-card").length === 13,
+        `size cards: ${document.querySelectorAll(".size-card").length}`);
+  check(preset("a3").getAttribute("aria-pressed") === "true",
+        "the default size card was never lit");
+  check(preset("a3").getAttribute("aria-label")
+        === "A3, 3,508 by 4,961 pixels, portrait.",
+        `size card name: ${preset("a3").getAttribute("aria-label")}`);
+  check(textOf("resolved-dims") === "3,508 × 4,961 px · 300 DPI",
+        `resolved dims: ${textOf("resolved-dims")}`);
+  check(id("approx-note").hidden === true, "a pixel-exact preset claimed to be approximate");
+
+  preset("hd").click();
+  await settle();
+  check(server.settings.preset === "hd", "a size card never reached the server");
+  check(textOf("resolved-dims") === "1,920 × 1,080 px · 300 DPI",
+        `resolved dims after hd: ${textOf("resolved-dims")}`);
+  check(preset("a3").getAttribute("aria-pressed") === "false", "two size cards stayed lit");
+
+  // §2.2: the swap only means something for a non-square poster, and says so.
+  preset("square").click();
+  await settle();
+  check(id("orientation-swap").disabled === true, "the swap stayed live on a square poster");
+  check(id("swap-reason").hidden === false, "the disabled swap carried no reason");
+  preset("hd").click();
+  await settle();
+  check(id("orientation-swap").disabled === false, "the swap never came back");
+  id("orientation-swap").click();
+  await settle();
+  check(textOf("resolved-dims") === "1,080 × 1,920 px · 300 DPI",
+        `resolved dims after the swap: ${textOf("resolved-dims")}`);
+
+  // Custom… opens on the size that is already on screen.
+  id("custom-card").click();
+  await settle();
+  check(id("custom-size").hidden === false, "Custom… never opened its panel");
+  check(id("px-w").value === "1080" && id("px-h").value === "1920",
+        `custom opened on ${id("px-w").value}x${id("px-h").value}`);
+  check(document.activeElement === id("px-w"), "focus never moved into the custom panel");
+
+  // §4.7: over the pixel cap is an error to see and fix, not a silent clamp.
+  server.errors = [{ field: "pixels_w", kind: "validation",
+                     title: "Maximum is 12,000 px per side.", body: "" }];
+  id("px-w").value = "13000";
+  fire(id("px-w"), "input");
+  await settle();
+  check(id("size-errors").hidden === false, "the pixel cap error never rendered");
+  check(id("size-errors").textContent.includes("Maximum is 12,000 px per side."),
+        `size errors: ${id("size-errors").textContent}`);
+  check(id("px-w").getAttribute("aria-invalid") === "true",
+        "the field over the cap was never marked invalid");
+  server.errors = [];
+
+  // Inches, where the same mistake hard-caps instead (§4.7).
+  document.querySelector('#unit-toggle [data-value="inches"]').click();
+  await settle();
+  check(id("custom-inches").hidden === false, "the inches row never appeared");
+  check(id("size-errors").hidden === true, "the pixel error outlived the pixel fields");
+  // Focused, because that is where the cap has to hold: an echo may not write
+  // into the field somebody is standing in, so only the control itself can put
+  // the corrected number on screen.
+  id("in-w").focus();
+  id("in-w").value = "25";
+  fire(id("in-w"), "change");
+  await settle();
+  check(id("in-w").value === "20", `inches did not hard-cap: ${id("in-w").value}`);
+  check(server.settings.width_in === 20, "the inch cap was visual only");
+  check(textOf("resolved-dims").startsWith("≈ "),
+        `an inch size never admitted it was approximate: ${textOf("resolved-dims")}`);
+  check(id("approx-note").hidden === false, "the approximate note never appeared");
+
+  preset("a3").click();
+  await settle();
+  check(id("custom-size").hidden === true, "the custom panel outlived the preset");
+
+  /* --- §2.3 theme --------------------------------------------------------- */
+
+  const swatches = document.querySelectorAll(".swatch");
+  check(swatches.length === 3, `swatches: ${swatches.length}`);
+  check(swatches[0].getAttribute("aria-checked") === "true",
+        "the selected theme was never checked");
+  check(swatches[0].querySelector("rect").getAttribute("fill") === "#F5EDE4",
+        "the paint chip is not drawn from the theme's own colours");
+  check(swatches[1].querySelector(".swatch-check").style.color === "#FFFFFF",
+        "the check glyph ignored the per-theme contrast colour");
+  check(textOf("theme-caption").startsWith("Terracotta"),
+        `theme caption: ${textOf("theme-caption")}`);
+
+  // §3.3: hover and focus move the caption and nothing else.
+  const beforeHover = settingsCount();
+  fire(swatches[1], "pointerenter");
+  check(textOf("theme-caption").startsWith("Noir"),
+        `the caption never followed the pointer: ${textOf("theme-caption")}`);
+  check(settingsCount() === beforeHover, "a hover re-rendered the poster");
+  fire(id("theme-grid"), "pointerleave");
+  check(textOf("theme-caption").startsWith("Terracotta"),
+        "the caption never went back to the selected theme");
+  fire(swatches[0], "keydown", { key: "ArrowRight" });
+  check(document.activeElement === swatches[1], "the arrow key never moved focus");
+  check(swatches[1].getAttribute("tabindex") === "0", "the tab stop never moved with focus");
+  check(textOf("theme-caption").startsWith("Noir"), "the caption never followed focus");
+  check(settingsCount() === beforeHover, "an arrow key re-rendered the poster");
+
+  swatches[1].click();
+  await settle();
+  check(server.settings.theme === "noir", "clicking a swatch never reached the server");
+  check(swatches[1].getAttribute("aria-checked") === "true",
+        "the clicked swatch was never checked");
+  check(swatches[0].getAttribute("aria-checked") === "false", "two swatches stayed checked");
+  check(textOf("context-line").includes("Noir"),
+        `context line after the theme change: ${textOf("context-line")}`);
+  check(id("theme-errors").hidden === false, "the broken-theme footnote never appeared");
+  check(textOf("theme-errors").includes("mytheme.json"),
+        `theme footnote: ${textOf("theme-errors")}`);
+
+  /* --- §2.4 text ---------------------------------------------------------- */
+
+  const positions = document.querySelectorAll("#text-position [role=radio]");
+  check(positions.length === 3, `title block options: ${positions.length}`);
+  check(positions[0].getAttribute("aria-checked") === "true", "Bottom was not the default");
+  positions[2].click();
+  await settle();
+  check(server.settings.text_position === "none", "the title block never changed");
+  check(id("wallpaper-hint").hidden === false, "the wallpaper hint never appeared");
+  check(id("display-city").disabled === true,
+        "the rename fields stayed live in wallpaper mode");
+  check(id("rename-reason").hidden === false, "the disabled disclosure carried no reason");
+  check(id("disclosure-labels").querySelector("summary").title
+        === "No text to rename in wallpaper mode.",
+        "the disclosure's reason was not on its summary");
+  positions[0].click();
+  await settle();
+  check(id("display-city").disabled === false, "the rename fields never came back");
+  check(id("display-city").placeholder === "Venice",
+        `the rename placeholder does not mirror the city: ${id("display-city").placeholder}`);
+
+  id("display-city").value = "リスボン";
+  fire(id("display-city"), "input");
+  await settle();
+  check(server.settings.display_city === "リスボン", "the printed name never reached the server");
+
+  // §4.6: the UI must never end up claiming a font that is not being used.
+  const select = id("font-select");
+  select.value = "Noto Sans JP";
+  fire(select, "change");
+  await settle();
+  check(server.settings.font_family === "Noto Sans JP", "the font never reached the server");
+  check(textOf("font-state") === "Downloading Noto Sans JP…",
+        `font state: ${textOf("font-state")}`);
+  sse.emit("font_error", { family: "Noto Sans JP", title: "",
+                           body: 'Couldn\'t find "Noto Sans JP" on Google Fonts '
+                                 + "— using Roboto." });
+  await settle();
+  check(textOf("font-state").includes("using Roboto"), `font state: ${textOf("font-state")}`);
+  check(select.value === "Roboto (bundled)",
+        `the select went on claiming ${select.value}`);
+
+  select.value = "Inter";
+  fire(select, "change");
+  await settle();
+  check(textOf("font-state") === "Downloading Inter…",
+        `font state after switching: ${textOf("font-state")}`);
+  // The render worker resolves the font before it draws anything, so the first
+  // stage of a render is the answer to "did it load".
+  sse.emit("render_start", { edge_count: 0 });
+  await settle();
+  check(textOf("font-state") === "",
+        `the downloading line never ended: ${textOf("font-state")}`);
 
   console.log("requests:", calls.join(", "));
 } catch (error) {

@@ -37,6 +37,64 @@ export function setText(node, value) {
   if (node.textContent !== next) node.textContent = next;
 }
 
+// Never fight the user for the field they are typing in: the echo being applied
+// may already be a keystroke behind what is on their screen. Every panel that
+// renders an input from the server's settings echo needs exactly this rule, and
+// three copies of it would be three chances to leave one of them out.
+export function setValue(node, value) {
+  const next = value === null || value === undefined ? "" : String(value);
+  if (node === document.activeElement || node.value === next) return;
+  node.value = next;
+}
+
+// A segmented control: a radiogroup of buttons where the arrows move the
+// selection and Tab leaves the group (§7). Three of these exist -- roads, size
+// units, title block -- and a second implementation of the roving tabindex is a
+// second place for it to be subtly wrong.
+//
+// `options` is [[value, label], ...]; `render(value)` is called from the owning
+// panel's render pass, because the selection is the server's echo, not a fact
+// this widget is allowed to keep for itself.
+export function segmented({ id, label, options, onSelect }) {
+  const index = (value) => options.findIndex(([key]) => key === value);
+
+  const pick = (value) => {
+    onSelect(value);
+    // Arrowing to an option has to take focus with it, or the next arrow key
+    // starts from wherever focus was left behind.
+    const button = buttons[index(value)];
+    if (button && document.activeElement !== button) button.focus();
+  };
+
+  const keys = (event, value) => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    pick(options[(index(value) + step + options.length) % options.length][0]);
+  };
+
+  const buttons = options.map(([value, text]) => el("button", {
+    type: "button", role: "radio", "aria-checked": "false", tabindex: "-1",
+    dataset: { value }, textContent: text,
+    onclick: () => onSelect(value),
+    onkeydown: (event) => keys(event, value),
+  }));
+
+  return {
+    node: el("div", { id, class: "segmented", role: "radiogroup",
+                      "aria-label": label }, buttons),
+    buttons,
+    render(value) {
+      buttons.forEach((button, position) => {
+        const selected = options[position][0] === value;
+        button.setAttribute("aria-checked", String(selected));
+        // One tab stop for the whole group, and it is the selected option.
+        button.setAttribute("tabindex", selected ? "0" : "-1");
+      });
+    },
+  };
+}
+
 // A bold lead sentence followed by a body, which is the shape of every §5
 // message the server sends. Either half may be empty.
 export function message(title, body, className = "") {

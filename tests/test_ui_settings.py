@@ -365,6 +365,9 @@ def test_settings_endpoint_reports_resolved_dimensions_and_captions():
     assert payload["distance_caption"] == "Whole metro area — Tokyo, Mumbai"
     assert payload["fetch_radius"] == compensated_distance(18000, 16.0, 9.0)
     assert payload["loaded"] is None
+    # §4.6: the durable half of the font verdict, so a panel that reloads
+    # mid-failure still knows which family is not being used.
+    assert payload["font_error"] is None
 
 
 # §2.1's coordinate fields take decimal or DMS, so they are the only free text in

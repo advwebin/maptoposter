@@ -2,7 +2,7 @@
 // invalidates the OSM fetch; everything outside it is free and instant, and the
 // border is how that promise is taught in one glance.
 
-import { el, message, setText } from "./dom.js";
+import { el, message, segmented, setText, setValue } from "./dom.js";
 import { km, thousands } from "./format.js";
 import { beginLoad } from "./stage.js";
 import { pushSettings, store } from "./app.js";
@@ -34,16 +34,6 @@ const RECENTS_HEADING = "Recently loaded";
 
 const clampDistance = (value) =>
   Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, Math.round(Number(value) || 0)));
-
-// Never fight the user for the field they are typing in: the echo being applied
-// may already be a keystroke behind what is on their screen. Everything the
-// server normalises -- the distance clamp -- is clamped here too, so an
-// unfocused field and the echo never disagree about it either.
-function setValue(node, value) {
-  const next = value === null || value === undefined ? "" : String(value);
-  if (node === document.activeElement || node.value === next) return;
-  node.value = next;
-}
 
 export function mountMapData(root) {
   const commit = (patch) => {
@@ -149,31 +139,15 @@ export function mountMapData(root) {
               + "The city and country names are still printed on the poster." }),
   ]);
 
-  const selectNetwork = (value) => {
-    commit({ network_type: value });
-    const button = networkButtons[NETWORKS.findIndex(([key]) => key === value)];
-    if (button && document.activeElement !== button) button.focus();
-  };
   // A radiogroup, so arrows move the selection and Tab leaves the group (§7).
   // Space and Enter are left to the button itself.
-  const networkKeys = (event, value) => {
-    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    const index = NETWORKS.findIndex(([key]) => key === value);
-    selectNetwork(NETWORKS[(index + step + NETWORKS.length) % NETWORKS.length][0]);
-  };
-  const networkButtons = NETWORKS.map(([value, label]) => el("button", {
-    type: "button", role: "radio", "aria-checked": "false", tabindex: "-1",
-    dataset: { network: value }, textContent: label,
-    onclick: () => selectNetwork(value),
-    onkeydown: (event) => networkKeys(event, value),
-  }));
-  const network = el("div", { id: "network-type", role: "radiogroup",
-                              "aria-label": "Roads to include" }, networkButtons);
+  const network = segmented({
+    id: "network-type", label: "Roads to include", options: NETWORKS,
+    onSelect: (value) => commit({ network_type: value }),
+  });
   const roads = el("details", { id: "disclosure-network" }, [
     el("summary", { textContent: "Choose which roads to include" }),
-    network,
+    network.node,
     el("p", { class: "help", textContent: "Driving is much faster for large cities." }),
   ]);
 
@@ -288,11 +262,7 @@ export function mountMapData(root) {
     setText(distanceValue, `${thousands(metres)} m`);
     setText(caption, server?.distance_caption ?? "");
 
-    networkButtons.forEach((button, index) => {
-      const selected = NETWORKS[index][0] === s.network_type;
-      button.setAttribute("aria-checked", String(selected));
-      button.setAttribute("tabindex", selected ? "0" : "-1");
-    });
+    network.render(s.network_type);
 
     // The settings echo is the authority, with the load job's own verdict as a
     // fallback: /api/load can fail on a coordinate the panel has not re-posted.
@@ -337,7 +307,7 @@ export function mountMapData(root) {
     // §4.7: one OSM job may be in flight, so the whole card goes quiet for the
     // duration. Everything outside it stays live -- that is the point of it.
     [cityInput, countryInput, rangeInput, numberInput, latInput, lonInput,
-     ...networkButtons, ...nudgeButtons, ...chipButtons].forEach((node) => {
+     ...network.buttons, ...nudgeButtons, ...chipButtons].forEach((node) => {
       node.disabled = view.loading;
     });
 

@@ -210,39 +210,51 @@ def test_a_render_that_raises_part_way_leaks_no_figure(session, monkeypatch):
 # -- fonts (§4.6) --------------------------------------------------------
 
 
-def test_the_bundled_family_is_never_downloaded(session, monkeypatch):
-    """CURATED_FONTS[0] is the repo's own Roboto; Google Fonts has no such family."""
+def _no_downloads(monkeypatch, answer=None):
+    """
+    Every font test is offline. The session downloads directly (load_fonts
+    hides the failure), so this is the call that must never reach the network
+    -- and the list it returns is what proves it was or was not made.
+    """
     calls = []
 
-    def fake_load_fonts(family=None):
+    def fake_download(family, weights=None):
         calls.append(family)
-        return ROBOTO
+        return answer
 
-    monkeypatch.setattr(session_module, "load_fonts", fake_load_fonts)
+    monkeypatch.setattr(session_module, "download_google_font", fake_download)
+    monkeypatch.setattr(session_module, "load_fonts", lambda family=None: ROBOTO)
+    return calls
+
+
+def test_the_bundled_family_is_never_downloaded(session, monkeypatch):
+    """CURATED_FONTS[0] is the repo's own Roboto; Google Fonts has no such family."""
+    downloads = _no_downloads(monkeypatch, ROBOTO)
     session.apply_settings({**DEFAULT_SETTINGS,
                             "font_family": session_module.BUNDLED_FAMILY})
     assert session.load_session_fonts() == ROBOTO
-    assert calls == [None]                     # the local path, not a family
+    assert downloads == []                     # the local path, not a family
     assert session.font_error() is None
 
 
+def test_roboto_by_name_is_the_bundled_family_too(session, monkeypatch):
+    """load_fonts has always read "Roboto" as the local files; so does this."""
+    downloads = _no_downloads(monkeypatch, ROBOTO)
+    session.apply_settings({**DEFAULT_SETTINGS, "font_family": "Roboto"})
+    assert session.load_session_fonts() == ROBOTO
+    assert downloads == []
+
+
 def test_a_family_is_resolved_once_and_then_cached(session, monkeypatch):
-    calls = []
-
-    def fake_load_fonts(family=None):
-        calls.append(family)
-        return ROBOTO
-
-    monkeypatch.setattr(session_module, "load_fonts", fake_load_fonts)
+    downloads = _no_downloads(monkeypatch, ROBOTO)
     session.apply_settings({**DEFAULT_SETTINGS, "font_family": "Inter"})
     session.load_session_fonts()
     session.load_session_fonts()
-    assert calls == ["Inter"]
+    assert downloads == ["Inter"]
 
 
 def test_a_missing_family_falls_back_to_roboto_and_says_so(session, monkeypatch):
-    monkeypatch.setattr(session_module, "load_fonts",
-                        lambda family=None: None if family else ROBOTO)
+    _no_downloads(monkeypatch)
     session.apply_settings({**DEFAULT_SETTINGS, "font_family": "Nope Sans"})
     assert session.load_session_fonts() == ROBOTO
     assert "Nope Sans" in session.font_error()["body"]
@@ -251,6 +263,41 @@ def test_a_missing_family_falls_back_to_roboto_and_says_so(session, monkeypatch)
     session.apply_settings({**DEFAULT_SETTINGS, "font_family": None})
     session.load_session_fonts()
     assert session.font_error() is None
+
+
+def test_a_font_failure_names_the_family_it_was_about(session, monkeypatch):
+    """
+    §4.6: the panel may not revert its select on a verdict about a family the
+    user has already moved on from -- the download takes up to ten seconds, and
+    the settings echo that carries this is read against whatever is selected
+    when it arrives.
+    """
+    _no_downloads(monkeypatch)
+    session.apply_settings({**DEFAULT_SETTINGS, "font_family": "Nope Sans"})
+    session.load_session_fonts()
+    assert session.font_error()["family"] == "Nope Sans"
+
+
+def test_a_font_failure_is_announced_on_the_bus(session, monkeypatch):
+    """
+    The failure happens on the render worker, long after the POST that asked
+    for the family was answered. Without an event the panel would go on saying
+    "Downloading…" for ever, over a poster drawn in Roboto.
+    """
+    _no_downloads(monkeypatch)
+    session.apply_settings({**DEFAULT_SETTINGS, "font_family": "Nope Sans"})
+    session.load_session_fonts()
+    published = [payload for event, payload in session.events.history()
+                 if event == "font_error"]
+    assert len(published) == 1
+    assert published[0]["family"] == "Nope Sans"
+    assert "Nope Sans" in published[0]["body"]
+
+    # A family that resolves says nothing at all: §4.6's cached and
+    # partial-weight cases are both "show nothing".
+    session.apply_settings({**DEFAULT_SETTINGS, "font_family": None})
+    session.load_session_fonts()
+    assert [event for event, _ in session.events.history()] == ["font_error"]
 
 
 # -- the logo anchor (§3.5) ----------------------------------------------
@@ -264,6 +311,17 @@ def test_above_title_falls_back_when_the_title_is_not_at_the_bottom(session):
     session.apply_settings({**DEFAULT_SETTINGS, "logo_position": "above-title",
                             "text_position": "none"})
     assert session.logo_spec().position == session_module.FALLBACK_ANCHOR
+
+
+def test_the_anchor_notice_names_the_place_the_logo_actually_went():
+    """
+    §3.5 and §5 both say "bottom centre" and layout.LOGO_POSITIONS has no such
+    anchor, so the notice was describing a place the logo never goes. The
+    sentence exists to say where to look for it; pinning it here keeps the copy
+    and FALLBACK_ANCHOR from drifting apart again when Task 16 renders it.
+    """
+    assert session_module.FALLBACK_ANCHOR == "bottom-left"
+    assert copy.LOGO_ANCHOR_MOVED["body"].startswith("Moved to bottom left — ")
 
 
 def test_no_logo_means_no_spec(session):
