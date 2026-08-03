@@ -8,6 +8,7 @@ from presets import PRESETS
 from themes import REQUIRED_KEYS, get_available_themes
 from ui import catalog
 from ui.server import create_app
+from ui.settings import DEFAULT_SETTINGS
 
 # TrustedHostMiddleware rejects TestClient's default "testserver" Host, which is
 # the point of it -- so every client here speaks to the app as a loopback caller.
@@ -188,6 +189,28 @@ def test_bootstrap_endpoint_serves_the_catalogue():
     assert {chip["city"] for chip in payload["suggestions"]} >= {"Venice", "Paris"}
     assert payload["posters_dir"].endswith("posters")
     assert all(set(theme["colors"]) == set(REQUIRED_KEYS) for theme in payload["themes"])
+
+
+def test_bootstrap_echoes_the_live_session_so_a_reload_does_not_reset_it():
+    """
+    The panel seeds its store from `defaults` and immediately POSTs that store
+    back, so defaults that ignore the session make every reload a silent reset:
+    city, theme and distance return to the module values, and because distance
+    goes back to 18 km a session that was warm at 1,501 m is left needing an
+    uncached fetch nobody asked for.
+    """
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        # A session nobody has touched still answers with the module defaults.
+        assert client.get("/api/bootstrap").json()["defaults"] == dict(DEFAULT_SETTINGS)
+        client.post("/api/settings", json={
+            "city": "Venice", "country": "Italy", "distance": 1501,
+            "theme": "deep_sea", "preset": "a3",
+        })
+        defaults = client.get("/api/bootstrap").json()["defaults"]
+    assert defaults["city"] == "Venice"
+    assert defaults["country"] == "Italy"
+    assert defaults["theme"] == "deep_sea"
+    assert defaults["distance"] == 1501
 
 
 def test_index_is_served_at_the_root():

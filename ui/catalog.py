@@ -213,8 +213,18 @@ def cached_font_families() -> list[str]:
     return cached
 
 
-def bootstrap_payload() -> dict:
-    """One request, everything the UI needs before the user touches anything."""
+def bootstrap_payload(settings: dict | None = None) -> dict:
+    """
+    One request, everything the UI needs before the user touches anything.
+
+    `settings` is the live session's settings, and it is what `defaults` carries
+    whenever there is a session to speak for. The panel seeds its store from
+    `defaults` and posts that store straight back, so answering with the module
+    values would make every reload overwrite the session with them -- dropping
+    the city, the theme and, most expensively, a distance the user had tuned
+    down for a distance that needs a fresh download. A session nobody has
+    touched holds exactly DEFAULT_SETTINGS, so a cold boot is unchanged.
+    """
     entries, broken = theme_catalog()
     return {
         "themes": entries,
@@ -227,5 +237,5 @@ def bootstrap_payload() -> dict:
         "recents": recent_places(),
         "cache_bytes": cache_size_bytes(),
         "posters_dir": str(POSTERS_DIR),
-        "defaults": dict(DEFAULT_SETTINGS),
+        "defaults": dict(DEFAULT_SETTINGS if settings is None else settings),
     }

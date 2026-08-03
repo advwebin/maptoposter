@@ -120,7 +120,12 @@ def create_app() -> FastAPI:
 
     @app.get("/api/bootstrap")
     def bootstrap() -> dict:
-        return bootstrap_payload()
+        # Reloading the page must not cost the session: the panel posts the
+        # store it seeds from `defaults` straight back (§9.2).
+        session = get_session(app)
+        with session.lock:
+            current = session.settings.as_dict()
+        return bootstrap_payload(current)
 
     @app.post("/api/settings")
     def settings(payload: dict = Body(default={})) -> dict:
