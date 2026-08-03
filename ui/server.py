@@ -119,13 +119,15 @@ def create_app() -> FastAPI:
         return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/api/bootstrap")
-    def bootstrap() -> dict:
+    def bootstrap() -> Response:
         # Reloading the page must not cost the session: the panel posts the
-        # store it seeds from `defaults` straight back (§9.2).
+        # store it seeds from `defaults` straight back (§9.2). That makes this
+        # a live snapshot of session state, not a static catalogue, so it is
+        # no-store like every other endpoint that answers with the session.
         session = get_session(app)
         with session.lock:
             current = session.settings.as_dict()
-        return bootstrap_payload(current)
+        return JSONResponse(bootstrap_payload(current), headers=NO_STORE)
 
     @app.post("/api/settings")
     def settings(payload: dict = Body(default={})) -> dict:

@@ -213,6 +213,18 @@ def test_bootstrap_echoes_the_live_session_so_a_reload_does_not_reset_it():
     assert defaults["distance"] == 1501
 
 
+def test_bootstrap_is_no_store():
+    """
+    /api/bootstrap echoes live session state (settings), so a cached answer
+    would hand back a stale city/theme/distance after that session moved on --
+    exactly the kind of thing NO_STORE already protects on every other
+    volatile endpoint.
+    """
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        response = client.get("/api/bootstrap")
+    assert response.headers["cache-control"] == "no-store"
+
+
 def test_index_is_served_at_the_root():
     with TestClient(create_app(), base_url=BASE_URL) as client:
         response = client.get("/")
