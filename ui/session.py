@@ -96,6 +96,13 @@ class StudioSession:
         self.events = EventBus()
         self.renders = RenderQueue()
         self._job: threading.Thread | None = None
+        # Which run a job's last word belongs to. The bus replays its history to
+        # every reconnecting client, and two loads of the same city produce
+        # byte-identical done payloads -- without a marker the client cannot
+        # tell the replay of the first from the arrival of the second. Same
+        # reason export results carry export_id.
+        self._runs = 0
+        self._run_id = 0
         self._layers: dict = {}
         self._job_done = threading.Event()
         self._job_done.set()
@@ -172,6 +179,18 @@ class StudioSession:
             self._layers[data.get("layer")] = data
         self.events.publish(event, data)
 
+    def _publish_terminal(self, event: str, payload: dict) -> None:
+        """
+        A job's last word, stamped with the run that produced it.
+
+        Every one of these is replayed to a client that reconnects, so the
+        client has to be able to tell "this is the job I am waiting for" from
+        "this is the job I already handled, again". Nothing else distinguishes
+        them: reload the same city after a cache clear and the payload is
+        identical down to the edge count.
+        """
+        self.publish(event, {**payload, "run_id": self._run_id})
+
     def is_loading(self) -> bool:
         return not self._job_done.is_set()
 
@@ -191,6 +210,10 @@ class StudioSession:
             if self.is_loading():
                 return False
             self._layers = {}
+            # Minted here rather than in start_load, so the retry path is marked
+            # too: its done event is replayed on exactly the same terms.
+            self._runs += 1
+            self._run_id = self._runs
             self._job_done.clear()
             try:
                 self._job = threading.Thread(target=self._guard(target),
@@ -210,9 +233,10 @@ class StudioSession:
                 target()
             except Exception as exc:                     # never a silent hang
                 kind = classify_fetch_error(exc)
-                self.publish("error", {"kind": kind,
-                                       **copy.formatted(copy.FETCH_ERROR_BY_KIND[kind]),
-                                       "detail": str(exc)})
+                self._publish_terminal("error",
+                                       {"kind": kind,
+                                        **copy.formatted(copy.FETCH_ERROR_BY_KIND[kind]),
+                                        "detail": str(exc)})
             finally:
                 self._job_done.set()
         return run
@@ -236,7 +260,7 @@ class StudioSession:
         payload = {"kind": kind, **copy.formatted(copy.FETCH_ERROR_BY_KIND[kind])}
         if detail:
             payload["detail"] = detail
-        self.publish("error", payload)
+        self._publish_terminal("error", payload)
 
     def _resolve_point(self, s: Settings):
         if s.has_coordinates:
@@ -262,10 +286,11 @@ class StudioSession:
         if kind != "generic":
             self._publish_fetch_error(kind, detail=str(exc))
             return
-        self.publish("error", {"kind": "geocode", "field": "country",
-                               **copy.formatted(copy.GEOCODE_FAIL,
-                                                query=f"{s.city}, {s.country}"),
-                               "detail": str(exc)})
+        self._publish_terminal("error",
+                               {"kind": "geocode", "field": "country",
+                                **copy.formatted(copy.GEOCODE_FAIL,
+                                                 query=f"{s.city}, {s.country}"),
+                                "detail": str(exc)})
 
     def _run_load(self) -> None:
         # `settings` and `resolved` are two halves of one value, so read them as
@@ -297,8 +322,9 @@ class StudioSession:
             self.data = FetchedData(graph=graph, water=water, parks=parks,
                                     point=(point[0], point[1]), graph_proj=graph_proj)
             self._record_loaded(s, radius, label, edge_count, partial)
-        self.publish("done", {"kind": "load", "label": label, "partial": partial,
-                              "edge_count": edge_count})
+        self._publish_terminal("done", {"kind": "load", "label": label,
+                                        "partial": partial,
+                                        "edge_count": edge_count})
 
     def _run_feature_retry(self) -> None:
         """§4.4: refetch only water and parks -- the two cheap queries."""
@@ -324,7 +350,7 @@ class StudioSession:
                                     point=point, graph_proj=data.graph_proj)
             if self.loaded is not None:
                 self.loaded.partial_layers = tuple(partial)
-        self.publish("done", {"kind": "layers", "partial": partial})
+        self._publish_terminal("done", {"kind": "layers", "partial": partial})
 
     # -- rendering --------------------------------------------------------
 

@@ -502,6 +502,67 @@ def test_retrying_layers_with_nothing_loaded_reports_rather_than_hanging(
     assert (name, payload["kind"]) == ("error", "generic")
 
 
+# The client dedupes terminal events, because the bus replays its history to
+# everyone who reconnects. Two loads of the same city at the same distance
+# produce done payloads identical down to the edge count, so without a marker
+# the second one is indistinguishable from a replay of the first -- and a
+# client that is right about reconnects is then wrong about reloads.
+def test_two_identical_loads_are_told_apart_by_their_run_marker(app_with_fake_osm):
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        session = get_session(app)
+        dones = []
+        for _ in range(2):
+            client.post("/api/load")
+            session.wait_for_load(timeout=5)
+            name, payload = session.events.history()[-1]
+            assert name == "done"
+            dones.append(payload)
+    first, second = dones
+    assert {k: v for k, v in first.items() if k != "run_id"} \
+        == {k: v for k, v in second.items() if k != "run_id"}    # identical otherwise
+    assert first["run_id"] != second["run_id"]
+
+
+def test_a_layer_retry_carries_its_own_run_marker(monkeypatch, app_with_fake_osm):
+    """Both job kinds are replayed on the same terms, so both are marked."""
+    # app_with_fake_osm only stands in for fetch_all; the retry path calls
+    # fetch_features directly, and an unpatched one is a real Overpass query.
+    monkeypatch.setattr(session_module, "fetch_features",
+                        lambda point, dist, tags, name, progress=None: name.upper())
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        session = get_session(app)
+        client.post("/api/load")
+        session.wait_for_load(timeout=5)
+        load_run = session.events.history()[-1][1]["run_id"]
+        client.post("/api/load/layers")
+        session.wait_for_load(timeout=5)
+        name, payload = session.events.history()[-1]
+    assert (name, payload["kind"]) == ("done", "layers")
+    assert payload["run_id"] != load_run
+
+
+def test_a_failed_job_marks_its_error_with_the_run_that_produced_it(monkeypatch,
+                                                                    app_with_fake_osm):
+    """An error is a job's last word too, and is replayed exactly like a done."""
+    def failing_geocode(city, country, progress=None):
+        raise ValueError(f"Could not find coordinates for {city}, {country}")
+
+    monkeypatch.setattr(session_module, "get_coordinates", failing_geocode)
+    app = app_with_fake_osm
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        session = get_session(app)
+        client.post("/api/load")
+        session.wait_for_load(timeout=5)
+        name, payload = session.events.history()[-1]
+    assert (name, payload["kind"]) == ("error", "geocode")
+    assert payload["run_id"] == 1
+
+
 def test_events_endpoint_streams_the_history(app_with_fake_osm):
     app = app_with_fake_osm
     with TestClient(app, base_url=BASE_URL) as client:

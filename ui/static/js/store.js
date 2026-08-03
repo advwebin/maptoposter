@@ -46,10 +46,39 @@ export function createStore(initial = {}) {
     ...initial,
   };
   const subscribers = new Set();
+  let notifying = false;
+  let dirty = false;
 
-  // Iterate a copy: a subscriber that unsubscribes itself -- or subscribes
-  // another -- must not mutate the set being walked.
-  const notify = () => [...subscribers].forEach((fn) => fn(state));
+  // The contract, because subscribers legitimately write to the store -- a
+  // settings response arrives, a subscriber notices and patches the view:
+  //
+  //   * A write made during a notification pass does not start a nested pass.
+  //     It marks the state dirty, and the loop below runs one more pass once
+  //     the current one finishes.
+  //   * So no subscriber is ever re-entered, no subscriber is called twice for
+  //     one write, and every subscriber sees the final state at least once --
+  //     rather than the earlier ones running twice while the later ones are
+  //     handed state newer than the notification they were called for.
+  //   * A subscriber that writes on *every* notification, unconditionally, will
+  //     spin here. That is the subscriber's bug; guard the write on a change.
+  //
+  // Iterating a copy is the other half: a subscriber that unsubscribes itself,
+  // or subscribes another, must not mutate the set being walked.
+  const notify = () => {
+    if (notifying) {
+      dirty = true;
+      return;
+    }
+    notifying = true;
+    try {
+      do {
+        dirty = false;
+        [...subscribers].forEach((fn) => fn(state));
+      } while (dirty);
+    } finally {
+      notifying = false;
+    }
+  };
 
   return {
     get: () => state,

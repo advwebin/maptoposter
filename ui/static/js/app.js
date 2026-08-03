@@ -8,14 +8,29 @@ const PREVIEW_DEBOUNCE_MS = 180;      // §3.4
 const PROMOTE_PROGRESS_MS = 4000;     // §3.4: below 4 s people wait, above it they worry
 const THEME_KEY = "maptoposter:interface-theme";
 
-// The one string this file invents. Every other message on screen is the
-// server's, but a server that is not answering cannot word its own absence,
-// and a silent dead page is the worst version of this state.
+// The two strings this file invents; §5 has wording for neither, because both
+// are about the server failing to speak rather than about anything the user
+// did. Every other message on screen is the server's own.
+//
+// The request never got an answer at all -- nothing was listening.
 const TRANSPORT_ERROR = {
   kind: "transport",
   title: "Studio isn't responding.",
   body: "The server may have stopped. Restart it, then reload this page.",
 };
+// Something answered, with a status and a body we could not read: an HTML 500
+// from a proxy, a plain-text refusal. Telling the user the server may have
+// stopped would send them to restart a server that is plainly running.
+const SERVER_ERROR = {
+  kind: "server",
+  title: "Something went wrong on the server.",
+  body: "It answered with an error it couldn't explain. Try again.",
+};
+
+// A rejection carrying a status reached the server; one without it did not.
+function errorPayload(error) {
+  return error.payload ?? (error.status ? SERVER_ERROR : TRANSPORT_ERROR);
+}
 
 const el = (id) => document.getElementById(id);
 const emit = (name, detail) =>
@@ -134,7 +149,7 @@ async function runPreview() {
     }
     if (url) showPoster(url);            // null means the server dropped this one
   } catch (error) {
-    if (seq === previewSeq) emit("studio:error", error.payload ?? TRANSPORT_ERROR);
+    if (seq === previewSeq) emit("studio:error", errorPayload(error));
   } finally {
     if (seq === previewSeq) {
       clearTimeout(renderTimer);
@@ -157,7 +172,7 @@ export async function pushSettings() {
   try {
     server = await api.settings(store.get().settings);
   } catch (error) {
-    if (seq === settingsSeq) emit("studio:error", error.payload ?? TRANSPORT_ERROR);
+    if (seq === settingsSeq) emit("studio:error", errorPayload(error));
     throw error;
   }
   // Two POSTs from one debounced panel really do land on two threadpool
@@ -198,9 +213,15 @@ export async function pushSettings() {
 const handledTerminals = new Set();
 
 function terminalKey(name, payload) {
-  // Two exports a second apart share a filename; the run marker is the only
-  // thing that distinguishes them, which is exactly why the server adds it.
+  // Two exports a second apart share a filename; two loads of the same city
+  // produce byte-identical payloads down to the edge count. The server marks
+  // both -- export_id for exports, run_id for load and layer jobs -- and those
+  // markers are the only thing that tells this job's ending from a replay of
+  // the last one's.
   if (name === "done" && payload?.kind === "export") return `export:${payload.export_id}`;
+  if (payload?.run_id !== undefined) return `${name}:run:${payload.run_id}`;
+  // Nothing on the bus should reach here. Kept so an unmarked terminal event is
+  // deduped by content rather than being handled on every reconnect forever.
   return `${name}:${JSON.stringify(payload ?? null)}`;
 }
 
@@ -217,16 +238,6 @@ function alreadyHandled(name, payload) {
   return false;
 }
 
-// A job this page just started is entitled to its own terminal event even if
-// the last one produced a byte-identical payload (same city, same everything,
-// loaded again after a cache clear). Watching the flag rather than owning the
-// button keeps this true however the job was started.
-function forgetJobTerminals() {
-  [...handledTerminals]
-    .filter((key) => !key.startsWith("export:"))
-    .forEach((key) => handledTerminals.delete(key));
-}
-
 function handleEvent(name, payload) {
   if ((name === "done" || name === "error") && alreadyHandled(name, payload)) return;
   emit(`studio:${name}`, payload);
@@ -239,15 +250,6 @@ function connectEvents() {
   // replay buffer is what makes that recovery whole.
   source.addEventListener("error", () => store.patchView({ connected: false }));
   return source;
-}
-
-function watchJobStarts() {
-  let wasLoading = store.get().view.loading;
-  store.subscribe((state) => {
-    const { loading } = state.view;
-    if (loading && !wasLoading) forgetJobTerminals();
-    wasLoading = loading;
-  });
 }
 
 /* ------------------------------------------------------------------ topbar */
@@ -327,8 +329,12 @@ function wireDrawer() {
 
 function updateContextLine() {
   const { settings } = store.get();
-  el("context-line").textContent =
-    `${posterPlace("No city yet")} · ${themeName(settings.theme)} · ${sizeLabel()}`;
+  const node = el("context-line");
+  const line = `${posterPlace("No city yet")} · ${themeName(settings.theme)} · ${sizeLabel()}`;
+  // It is aria-live="polite" and this runs on every store notification, so an
+  // unconditional assignment announces the same unchanged sentence over and
+  // over -- a drag on the slider would narrate itself once per frame.
+  if (node.textContent !== line) node.textContent = line;
 }
 
 /* -------------------------------------------------------------------- boot */
@@ -357,7 +363,7 @@ async function boot() {
   try {
     bootstrap = await api.bootstrap();
   } catch (error) {
-    fatal(error.payload ?? TRANSPORT_ERROR);
+    fatal(errorPayload(error));
     return;
   }
   store.set({ bootstrap, settings: { ...DEFAULTS, ...bootstrap.defaults } });
@@ -373,7 +379,7 @@ async function boot() {
     // rather than being the thing that invents it.
     await pushSettings();
   } catch (error) {
-    fatal(error.payload ?? TRANSPORT_ERROR);
+    fatal(errorPayload(error));
   } finally {
     connectEvents();
   }
