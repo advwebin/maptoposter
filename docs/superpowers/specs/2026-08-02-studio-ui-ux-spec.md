@@ -246,9 +246,9 @@ default itself.*
 |---|---|---|---|---|
 | Preset | `--preset -p` | 12 cards in 3 labelled bands — **Print** (a4, a3, a2, 18×24, 24×36), **Screen** (mobile, hd, 4k, 4k-portrait, square), **Social** (instagram-post, instagram-story). Each card draws a true-proportion glyph plus its name; dimensions appear on hover/selection | P | **a3** |
 | Custom pixels | `--pixels` | `Custom…` card → inline panel with a Pixels / Inches toggle. Pixels: two mono number inputs `W × H`, live-validated against 12,000 | P (via card) | — |
-| Inches + DPI | `--width -W --height -H --dpi` | Same inline panel, Inches mode: `W × H` capped at 20, plus DPI number input | P (via card) / A | 12 × 16 in, 300 DPI |
+| Inches | `--width -W --height -H` | Same inline panel, Inches mode: `W × H` capped at 20 | P (via card) | 12 × 16 in |
 | Orientation | `--orientation` | `⇄` icon button in the SIZE header. Only enabled when the current size is non-square. Swaps the resolved dimensions | P | unset (natural) |
-| DPI (independent) | `--dpi` | Advanced row, mirrors the custom-size DPI field | A | 300 |
+| DPI | `--dpi` | One value, shown in two places: the Custom… inline panel and the Advanced row, which mirror each other. **Scoped by format, not by sizing mode** | P (via card) / A | 300 |
 
 Below the card grid, always, in mono:
 `3508 × 4961 px · 300 DPI` — the single source of truth about what will be
@@ -259,6 +259,21 @@ exported. In inches mode it reads `≈ 3600 × 4800 px · 300 DPI` with a toolti
 
 (Grounded: `size.exact_pixels == False` takes the `bbox_inches="tight",
 pad_inches=0.05` path in `render.py`.) `→ comprehensive`
+
+**DPI belongs to the format, not to the sizing mode** (shipped: an earlier draft
+tied it to the inches path). The server resolves one `dpi_enabled` flag —
+`format == "png"` — and both DPI inputs read it, so:
+
+- **PNG**: DPI is live in *every* sizing mode. A preset, an exact pixel pair and
+  an inches pair all resolve through `width_in × dpi`, and the resolved line
+  beneath the grid names the DPI in all three cases. Changing it on a preset or
+  a pixel size is a legitimate thing to want and the field does not go dead.
+- **SVG / PDF**: both DPI inputs disable and carry the §5 reason *"Vector
+  formats don't use DPI — they scale to any size."*
+
+One flag, computed once on the server, honoured by the Custom… panel and the
+Advanced row alike — the alternative is two client-side rules that disagree the
+first time somebody switches format inside the custom panel. `→ comprehensive`
 
 **Why cards, not a dropdown.** Size is a shape decision, and shape is visual. A
 proportion glyph tells you `a3` is tall and `hd` is wide without you knowing
@@ -317,12 +332,22 @@ for the motorways"). Do not paraphrase them. `→ comprehensive`
 
 | Capability | CLI | Control | Tier | Default |
 |---|---|---|---|---|
-| Text position | `--text-position` | Segmented: `Bottom` / `Top` / `None`. `None` shows the hint `Wallpaper mode — no title block` | P | Bottom |
+| Text position | `--text-position` | Segmented: `Bottom` / `Top` / `None`. `None` shows §5's hint, verbatim: `Wallpaper mode — the map fills the whole poster.` | P | Bottom |
 | Font family | `--font-family` | Select: `Roboto (bundled)` + ~10 curated Google families known to pair well and to cover non-Latin scripts (Inter, Playfair Display, Libre Baskerville, Space Grotesk, DM Sans, Cormorant Garamond, IBM Plex Sans, Noto Sans JP, Noto Sans KR, Noto Sans Arabic) + `Custom family name…` | P / D | Roboto |
 | Custom family | `--font-family` | `Custom family name…` reveals a text input, placeholder `e.g. Josefin Sans` | D | — |
 | Display city | `--display-city -dc` | Disclosure "Rename the labels" → text input, placeholder = the entered city | D | — |
 | Display country | `--display-country -dC` | Same disclosure, second input | D | — |
 | Country label | `--country-label` | — | — | not exposed (§8) |
+
+**What wallpaper mode actually removes.** `None` drops the whole title block —
+title, divider rule, country line, coordinate line — *and* the gradient scrims:
+`render.gradient_locations` returns no edges when there is no text layout,
+because a scrim with nothing to sit on is a smudge over the map. The map fills
+the poster edge to edge, which is what §5's hint says and why that sentence is
+the one that ships. **Attribution is still drawn.** `render.py` draws
+`© OpenStreetMap contributors` unconditionally — ODbL credit is not a text
+setting (§8.11), so "no title block" never means "no text on the poster".
+`→ comprehensive`
 
 Inside the "Rename the labels" disclosure, one line of help:
 
@@ -363,7 +388,15 @@ Anchor picker (see §3.5 for the drag interaction):
 ```
 
 The picker is a scale drawing of the poster at the current aspect ratio, so it
-reshapes when the size changes. `→ both`
+reshapes when the size changes. **It is a schematic, not a second preview: it is
+bounded** (shipped) — the panel gives it a 200 px height budget and derives its
+width from the resolved aspect, with `max-width: 100%` clamping a very wide
+poster to the column. At full panel width a portrait poster drew 479 px tall and
+pushed `Width` and `Opacity` — the two controls most people reach for straight
+after dropping a logo — off the bottom of the panel. Bounding the height and
+letting `aspect-ratio` derive the rest keeps the drawing exactly the poster's
+shape in both orientations, which is the property that makes it a scale drawing
+at all. `→ both`
 
 ### 2.6 Export bar
 
@@ -372,6 +405,17 @@ reshapes when the size changes. `→ both`
 | Format | `--format -f` | Select: `PNG` / `SVG` / `PDF`, with sublabels `Image` / `Vector` / `Vector` | P | PNG |
 | Render | (invocation) | Primary button `Export poster`, shortcut ⌘↵ / Ctrl+Enter | P | — |
 | Preview mode | `--preview` | — | — | never user-facing; the preview panel always renders at `PREVIEW_DPI = 96`, exports never do |
+| Vector-size advisory | — | One line inside the bar, between the dimensions and the spacer. Appears only for SVG/PDF above ~50,000 edges (§3.7) | P | hidden |
+
+The bar is one row, left to right: format select · resolved dimensions · vector
+advisory · **spacer** · progress line / result row / disabled reason · `Export
+poster`. Everything before the spacer is a fact about what will be exported;
+everything after it is the action and its consequences. The spacer is the only
+thing that stretches, so the primary action is always in the same corner. The
+bar is a fixed 68 px and cannot wrap, so its two variable-width runs are
+bounded: the advisory is capped at `40ch`, and the exported filename — the only
+genuinely unbounded string in the app, since it carries a city the user typed —
+is the one item allowed to shrink and truncate with an ellipsis.
 
 ### 2.7 Advanced accordion
 
@@ -484,16 +528,24 @@ punishes overrun with escalating server-side pauses).
                      └─────────────────────────────┘
 ```
 
-Stages, mapped one-to-one onto the real pipeline:
+**Six stages**, mapped one-to-one onto the real pipeline. Six, not four: the
+three fetch layers are three separate completions the server reports separately
+and the list draws as three separate rows, so counting them as one "fetch phase"
+would mean a bar that sits still through the slowest two-thirds of the job.
 
 | # | Real code | Label | Notes |
 |---|---|---|---|
 | 1 | `get_coordinates` | `Finding the city` → `✓ Found the city` | If the coords pickle hits, this shows `✓ Used saved coordinates` and completes in under 100 ms — do not animate it, just show it done |
 | 2 | `fetch_all` → `fetch_graph` | `Streets` | The slow one. Usually last to finish |
-| 2 | `fetch_all` → `fetch_features(WATER_TAGS)` | `Water` | |
-| 2 | `fetch_all` → `fetch_features(PARK_TAGS)` | `Parks` | |
-| 3 | `project_graph` + edge colouring + `plot_graph` | `Drawing 84,213 roads` | Edge count from `g.number_of_edges()` — a real number, available the moment the graph lands |
-| 4 | preview `savefig` | `Finishing` | Sub-second |
+| 3 | `fetch_all` → `fetch_features(WATER_TAGS)` | `Water` | |
+| 4 | `fetch_all` → `fetch_features(PARK_TAGS)` | `Parks` | |
+| 5 | `project_graph` + edge colouring + `plot_graph` | `Drawing 84,213 roads` | Edge count from `g.number_of_edges()` — a real number, available the moment the graph lands |
+| 6 | preview `savefig` | `Finishing` | Sub-second |
+
+Rows 2–4 are drawn in that order but *numbered* only for the bar's arithmetic —
+they complete in whatever order the pool frees (see below), and a layer that
+comes back `failed` (§4.4) still counts as settled: the bar measures how much of
+the job is over, not how much of it worked.
 
 The three fetches complete **out of order** (they are `as_completed` futures
 over a 2-worker pool), so the list must support any completion order and must
@@ -505,10 +557,12 @@ cached the whole flow finishes in ~1 s; in that case **do not flash the progress
 list at all** — if the job settles within 400 ms, cross-fade straight to the
 poster. A progress UI that blinks is worse than none. `→ simple`
 
-**Progress honesty.** The bar is determinate only across the four *stages* (each
-completed stage advances it), never within a fetch — Overpass reports no byte
-totals, and a bar that sticks at 90 % for 15 s trains people to distrust every
-bar you'll ever show them. After 8 s, add a line beneath the timer:
+**Progress honesty.** The bar is determinate only across the six *stages* — it is
+a `progressbar` with `aria-valuemin="0"` and `aria-valuemax="6"`, and every
+increment of `aria-valuenow` is a completion the server actually reported. Never
+within a fetch: Overpass reports no byte totals, and a bar that sticks at 90 %
+for 15 s trains people to distrust every bar you'll ever show them. After 8 s,
+add a line beneath the timer:
 
 > Big cities take a while. This gets cached, so next time is instant.
 
@@ -613,9 +667,15 @@ ship that surprise:
   **disabled** in the picker and omitted from the drag targets, tooltip:
   *"Available when the title block is at the bottom."*
 - If it was the current anchor when the user switches, the logo moves to
-  bottom-centre and an inline note appears in the LOGO group:
-  *"Moved to bottom centre — 'Above title' needs the title at the bottom."*
+  **bottom-left** and an inline note appears in the LOGO group:
+  *"Moved to bottom left — 'Above title' needs the title at the bottom."*
   with an `Undo` link that restores both the anchor and the text position.
+  (Shipped: an earlier draft said *bottom centre*, which is not a place
+  `layout.LOGO_POSITIONS` has — the six anchors are TL, TC, TR, above-title, BL,
+  BR, and there is no bottom-centre among them. `session.FALLBACK_ANCHOR` is
+  `"bottom-left"`, the closest thing the pipeline can express, and the sentence
+  names it: the entire job of this notice is to say where to look for the logo,
+  so a notice naming a place it did not go is worse than a corrected one.)
 
 Five clean anchors beat six with an asterisk. This is a case where simple wins
 outright and the capability loss is nil. `→ simple`
@@ -634,19 +694,33 @@ Four distinct states, four distinct treatments. Never conflate them.
 | **Needs new map data** | any Map data field is dirty | See below — the only staleness that requires the user to act, so the only one with words |
 | **Blocked** | invalid input (size over cap, empty city) | Inline field error; Export disabled with a reason |
 
-The "needs new map data" treatment, at the top of the stage:
+The "needs new map data" treatment, at the top of the stage. **A pill, not a
+full-bleed banner** (shipped: a documented deviation, decided at Task 14):
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  Showing Lisbon at 18 km. Your changes need a new download.  [ Update ] │
-├─────────────────────────────────────────────────────────────────────────┤
+│                                                                         │
+│      ╭──────────────────────────────────────────────────────────╮       │
+│      │ Showing Lisbon at 18 km. Your changes need a new download.│       │
+│      │                                             [ Update ]   │       │
+│      ╰──────────────────────────────────────────────────────────╯       │
 │                                                                         │
 │                        (previous poster, unchanged)                     │
 ```
 
+A centred, shrink-to-fit card — 1 px `line-strong` border, `surface` fill,
+`radius-card`, absolutely positioned 16 px from the top of the stage and capped
+at the stage width less its inset. It is absolute rather than in flow because
+the alternative is a banner that reflows the stage and moves the poster down the
+instant a field goes dirty — the poster shifting is a louder signal than the
+words, and it lands on the one object the user is trying to judge. Shrinking to
+its sentence also keeps it reading as a *notice about* the poster rather than a
+new chrome region above it. `#partial-notice` (§4.4) is the same object pinned
+to the bottom, for the same reason.
+
 Simultaneously the Map data card shows a `●` in its header, gets a 1 px accent
 border, and its button relabels from `Load city` to **`Update map`**. Three
-coordinated signals — the banner where the eye is, the dot where the change was
+coordinated signals — the pill where the eye is, the dot where the change was
 made, the verb change on the button — so it is unmissable without being loud.
 The poster itself is never dimmed or crossed out; it is still a valid poster of
 a real place. `→ both`
@@ -664,9 +738,11 @@ READY
 │ [ PNG  Image ▾ ]   A3 · 3508 × 4961 px · 300 DPI     [ Export poster ⌘↵]│
 └─────────────────────────────────────────────────────────────────────────┘
 
-RENDERING
+RENDERING   (same row, same occupants — the dimensions run stays put and is
+             elided here for width; the timer joins them, the button greys
+             out, and there is no Cancel)
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ Rendering A3 at 300 DPI…  ▓▓▓▓▓▓▓▓▓░░░░░░  00:09              [ Cancel ]│
+│ [ PNG ▾ ] Rendering 3,508 × 4,961 px at 300 DPI… 00:09 [ Export poster ]│
 └─────────────────────────────────────────────────────────────────────────┘
 
 DONE
@@ -684,24 +760,65 @@ DONE
   models. `→ both`
 - The DONE state persists until the next settings change, then collapses to a
   quiet one-liner: `Last export: lisbon_terracotta_20260802_143012.png`.
-- Export progress reuses the §3.2 stage list, minus the fetch stages (data is in
-  memory / on the pickle cache): `Drawing 84,213 roads` → `Writing the file`.
-  For a2 / 24×36 at 300 DPI, `Writing the file` is genuinely slow — keep the
-  timer running.
+
+**The RENDERING state, as shipped.** One mono line in the bar, ticking four
+times a second, and **no Cancel**:
+
+> `Rendering 3,508 × 4,961 px at 300 DPI… 00:09`
+
+Three amendments to the original mock, each deliberate:
+
+- **No progress bar.** A determinate bar wants stages to advance it, and an
+  export has one stage that matters — matplotlib inside `savefig` — which
+  reports nothing until it returns. The mock's `▓▓▓▓▓▓▓▓▓░░░░░░` would be an
+  animation, not a measurement, and §8.18 already rules that out for the fetch
+  for the same reason. The elapsed clock is the honest half of that mock, so it
+  is the half that ships.
+- **No Cancel, and no cancel endpoint to back one.** `POST /api/export` is a
+  single request that returns the written file; there is nothing to cancel it
+  with, and a button that only stopped the *browser* from listening would leave
+  a full-resolution render running and a file appearing in `posters/` minutes
+  after the user said stop — the exact opposite of §3.2's cancel, which is
+  honest precisely because the thing it abandons is a download that warms a
+  cache. Exports are never dropped by the render queue either (see the design
+  doc): the only way one ends without a file is shutdown, which says so.
+- **The line names pixels, not the preset.** `Rendering A3…` is the label the
+  user picked; `3,508 × 4,961 px at 300 DPI` is what is actually being drawn,
+  and it is the same number the READY row shows — so the bar does not change
+  vocabulary at the moment it starts working. It is also the only wording that
+  still means something for a custom pixel size, which has no preset name.
+  `→ comprehensive`
+
+**Export progress does not reuse the §3.2 stage list** (shipped). The stage list
+belongs to the load: it is mounted on the *stage*, it narrates geocode and the
+three fetch layers, and putting it back on screen for an export would replace
+the finished poster with a spinner listing stages that already happened. The
+export reports in the bar that owns the action. For a2 / 24×36 at 300 DPI the
+write is genuinely slow — which is why the clock is the one thing that keeps
+running.
 
 **Format-dependent behaviour:**
 
 | Format | Effects |
 |---|---|
-| PNG | DPI control active. Nothing special. |
-| SVG | DPI row in Advanced disables with note *"Vector formats don't use DPI — they scale to any size."* Preview badge changes to *"Preview shown as PNG · SVG exports as vector."* |
+| PNG | Both DPI inputs active, in every sizing mode (§2.2). Nothing special. |
+| SVG | Both DPI inputs — the Custom… panel's and Advanced's — disable with note *"Vector formats don't use DPI — they scale to any size."* Preview badge changes to *"Preview shown as PNG · SVG exports as vector."* |
 | PDF | Same as SVG. |
 
 When SVG or PDF is selected **and** the loaded graph exceeds ~50,000 edges, show
-a one-line advisory above the export button:
+a one-line advisory **inline in the export bar**, immediately after the resolved
+dimensions and before the spacer that pushes the button to the right edge
+(shipped: an earlier draft said *above the export button*):
 
 > Heads up — this city has 84,213 road segments. A vector file will be large
 > (tens of MB) and slow to open in some apps.
+
+The bar is one fixed-height row that cannot wrap (§2.6), so "above the button"
+would have meant a second row — a bar that changes height when you pick SVG,
+shoving the stage up under it. Inline, the sentence sits next to the two facts
+it is about (the format select and the dimensions it is warning about the size
+of) and the button never moves. Capped at `40ch` so it cannot crowd the primary
+action off the right edge.
 
 Grounded: every edge becomes a path element. Advisory, not a block. `→ comprehensive`
 
@@ -819,7 +936,7 @@ falls back to Roboto on failure.
 | Inches × DPI > 12,000 px | Same as pixel cap, with the computed number named: `20 in at 700 DPI is 14,000 px — over the 12,000 px limit.` |
 | No city loaded | Export disabled, tooltip `Load a city first.` Theme/size/text/logo all remain fully active (§3.1) |
 | Map data dirty | Export stays **enabled** — exporting the currently-loaded city is a legitimate thing to want. The stage banner already says which city that is |
-| Format = SVG/PDF | Advanced → DPI disabled with note |
+| Format = SVG/PDF | **Both** DPI inputs — the Custom… panel's and Advanced's — disable with the note. One server flag (`dpi_enabled`), never a client-side rule (§2.2) |
 | Text position = None | The "Rename the labels" disclosure disables: `No text to rename in wallpaper mode.` The logo `above-title` anchor disables (§3.5) |
 | OSM job in flight | Map data card inputs and `Load city` disabled; everything else stays live |
 | Broken theme JSON | Themes failing `validate_theme` are omitted from the grid; a footnote under the grid reads `1 theme file couldn't be read` with the filename and the validation errors on hover |
@@ -849,7 +966,7 @@ which are uppercase. No exclamation marks anywhere. No "Oops". No "Please".
 | Primary load, map data dirty | `Update map` |
 | Loading in progress | `Loading…` (disabled) + separate `Cancel` |
 | Export | `Export poster` |
-| Export in progress | `Cancel` |
+| Export in progress | no button — `Export poster` disables and the bar shows `Rendering {W} × {H} px at {N} DPI… {mm:ss}` (§3.7) |
 | After export | `Show in folder` · `Download` · `Export again` |
 | Custom size card | `Custom…` |
 | Size unit toggle | `Pixels` / `Inches` |
@@ -935,7 +1052,7 @@ which are uppercase. No exclamation marks anywhere. No "Oops". No "Please".
 | Cancelled | **Stopped waiting.** The download is finishing in the background — it'll be ready next time you load Lisbon. |
 | Vector size | Heads up — this city has 84,213 road segments. A vector file will be large (tens of MB) and slow to open in some apps. |
 | JPEG logo | JPEGs have no transparency — the logo will sit on a solid rectangle. Export a PNG for a clean edge. |
-| Logo anchor moved | Moved to bottom centre — "Above title" needs the title at the bottom. |
+| Logo anchor moved | Moved to bottom left — "Above title" needs the title at the bottom. |
 | Stale map data | Showing Lisbon at 18 km. Your changes need a new download. |
 
 ### Tooltips
@@ -973,8 +1090,8 @@ as deliberately cool rather than as the UI's own tint:
 | `line` | `#E4E2DE` | Hairlines, group dividers, control borders |
 | `line-strong` | `#CBC8C2` | Input borders, ≥ 3:1 against surface |
 | `text` | `#1B1A18` | Primary |
-| `text-muted` | `#6B6862` | Secondary, help text — 5.3:1 on surface |
-| `text-faint` | `#94908A` | Group labels, units — decorative only, never load-bearing |
+| `text-muted` | `#6B6862` | Secondary, help text — 5.55:1 on surface |
+| `text-faint` | `#767068` | Group labels, units — 4.90:1 on surface, 4.65:1 on surface-sunken (shipped: the first draft pinned `#94908A`, which measured 3.17:1 / 3.02:1 and failed WCAG AA on every group label in the panel) |
 | `accent` | `#2B2A27` | Primary button fill (near-black, not a brand colour) |
 | `focus` | `#3C6DF0` | Focus rings and selection only. Never decorative. |
 | `danger` | `#A4361F` | Error text and left rules |
@@ -990,10 +1107,15 @@ Dark:
 | `line-strong` | `#403D39` |
 | `text` | `#F2F0EC` |
 | `text-muted` | `#A19D96` |
-| `text-faint` | `#706C66` |
+| `text-faint` | `#8A857E` (shipped: the first draft pinned `#706C66`, 3.30:1 / 3.47:1) |
 | `accent` | `#F2F0EC` (dark text on it) |
 | `focus` | `#6C97FF` |
 | `danger` | `#E2836C` |
+
+**Both inks clear WCAG AA in both themes, on both surfaces.** `text-muted` and
+`text-faint` are the 11 px and 12 px type in the panel — exactly the text 4.5:1
+is asked of — so neither is allowed to be decorative. The ramp still reads as a
+ramp: faint sits between muted and the background, never past it.
 
 **Both themes ship; the app follows the system preference and defaults to
 light.** A toggle sits in the top bar. This is not a vanity feature: a Noir
@@ -1090,7 +1212,7 @@ spec's obligation is to make sure it is never the *only* path.
 | **Selection without colour** | The selected theme swatch carries a check glyph, not just a ring. Its colour is computed per swatch with `themes.contrast_ratio()` against that theme's `bg` — black or white, whichever clears 4.5:1. The repo already has this function; reuse it. |
 | **Accessible names** | Theme swatch: `"{name}. {description}"` — e.g. *"Noir. Pure black background with white/gray roads — modern gallery aesthetic."* Size card: `"A3, 3508 by 4961 pixels, portrait."` Preview image: `"Preview of Lisbon, Portugal in the Terracotta theme, A3 portrait."` — regenerated on every render so a screen reader user always knows what is on screen. |
 | **Live regions** | Progress stages announce via `aria-live="polite"`: *"Found the city. Water loaded. Streets loaded. Drawing 84,213 roads."* Errors announce via `aria-live="assertive"`. The re-render top-line does **not** announce — it fires too often. |
-| **Contrast** | Body and help text ≥ 4.5:1. Interactive borders and the slider track ≥ 3:1. `text-faint` is used only for group labels that duplicate information available elsewhere. Poster colours are exempt — they are content, not interface. |
+| **Contrast** | Body and help text ≥ 4.5:1. Interactive borders and the slider track ≥ 3:1. **Every ink in §6.1 clears 4.5:1, `text-faint` included** — the original carve-out (*"used only for group labels that duplicate information available elsewhere"*) is no longer load-bearing and no longer relied on: the group labels are the smallest type in the app, so they were the exact text the exemption would have been claimed for. Both palettes are asserted, because an audit only ever sees the theme the page happens to be in. Poster colours are exempt — they are content, not interface. |
 | **Every slider has a number** | Distance, logo size, logo opacity each pair a slider with a mono number input. Sliders are hostile to precision, to switch access, and to anyone who already knows the value they want. `→ both` |
 | **Target sizes** | Minimum 32 × 32 px for all controls; theme swatches are 52 px; drag snap targets are 24 px circles with a 15 %-of-width capture radius, which is far larger than the visual dot. |
 | **Reduced motion** | §6.4. |

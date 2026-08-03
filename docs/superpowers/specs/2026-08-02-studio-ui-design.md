@@ -99,6 +99,15 @@ A1 changes output only for non-default sizes (that is the bug being fixed).
 `compensated_dist`'s `/ 4` means `-d 2000` renders a ~666 m radius. Long-standing semantics
 every existing poster depends on; we document it, not alter it.
 
+**The CLI's only change outside A1–A5** (shipped): `create_map_poster.py` drops its own
+`THEMES_DIR = "themes"` and imports `THEMES_DIR` from `themes.py`, which anchors it to the
+module's own directory rather than the working directory. `maptoposter-ui` is a console
+script, so its cwd is wherever the user was standing — the relative constant made every
+bundled theme invisible from anywhere but a checkout, and `ui/catalog.py` degraded boot to a
+"themes directory not found" footnote. Behavior-neutral for the CLI run from a checkout,
+which is the only way it was ever run, and it makes the CLI and the UI resolve themes the
+same way instead of by two constants that could drift.
+
 ---
 
 ## Part B — Studio UI
@@ -111,7 +120,8 @@ every existing poster depends on; we document it, not alter it.
   `127.0.0.1:<port>` and opens the browser. Binds localhost only.
 - New deps: `fastapi`, `uvicorn`, `python-multipart` (logo upload). Added to
   `pyproject.toml` + `requirements.txt`, `uv.lock` regenerated.
-- The CLI (`create_map_poster.py`) is untouched by Part B.
+- The CLI (`create_map_poster.py`) is untouched by Part B, with one one-line exception —
+  the `THEMES_DIR` import, recorded under Part A's "Explicitly not changing".
 
 ### Server architecture
 
@@ -122,7 +132,10 @@ settings.
 
 **Render serialization:** `render.py` drives global pyplot state, which is not thread-safe.
 All rendering funnels through one worker thread with a newest-wins queue: a superseded
-preview request is dropped, never run. Export requests are never dropped.
+preview request is dropped, never run. Export requests are never superseded — the one way an
+export ends without a file is the server shutting down under it, and that answers with a
+message saying so rather than an empty success (UX spec §3.7 has no Cancel for the same
+reason: there is no endpoint that could stop one).
 
 **One OSM job in flight, ever.** The public Overpass endpoint grants two concurrent slots
 per IP and the fetch pool already uses both (`MAX_FETCH_WORKERS = 2` — never raise it). The
@@ -140,6 +153,37 @@ the 16:9-compensated key; existing CLI cache entries refetch once from the UI.
 Every settings diff returns a server-computed `needs_fetch` flag; the client renders the
 stale banner, dirty dot, and `Load city` → `Update map` relabel from that flag alone
 (UX spec §3.6, §9.2).
+
+**`POST /api/settings` is a full replace, not a patch.** The body is coerced through
+`Settings.from_payload`, which merges the request over `DEFAULT_SETTINGS` and keeps only
+recognised keys — so an omitted field is not "unchanged", it is *reset to its default*.
+Clients send the whole settings object, every time. The contract is total over the `Settings`
+dataclass rather than a diff because a diff needs a shared notion of "unset" that JSON does
+not have (`null` is a legitimate value for `preset`, `latitude`, `orientation` and
+`font_family`), and because a session that is only ever assigned whole makes
+`needs_fetch` a comparison between two complete states instead of an accumulation.
+
+The consequence that makes a page reload lossless: **`/api/bootstrap`'s `defaults` key is the
+live session's settings**, not the module constants. The panel seeds its store from
+`defaults` and posts that store straight back on the first change — so answering with
+`DEFAULT_SETTINGS` would make every reload silently overwrite the session with them, dropping
+the city, the theme, and most expensively a distance the user had tuned down, for one that
+needs a fresh download. A session nobody has touched holds exactly `DEFAULT_SETTINGS`, so a
+cold boot is unchanged. `/api/bootstrap` is therefore a live snapshot rather than a static
+catalogue, and is sent `no-store` like every other endpoint that answers with session state.
+
+**Shutdown is bounded at three seconds; an interrupted export leaves no file.** `uvicorn.run`
+sets `timeout_graceful_shutdown=3`, because an open `/api/events` stream is a response that
+never completes and uvicorn waits for in-flight responses before running lifespan shutdown —
+without the bound, Ctrl-C with a tab open hangs until a second Ctrl-C. But an export can take
+minutes, and the render worker is a daemon thread, so a Ctrl-C mid-export genuinely cuts the
+write off. `ui/export.py`'s `write_poster` is what makes that safe: `fig.savefig` writes to a
+`.{poster name}.{unique}.part` temp file in the *same* directory, and only a successful save
+is promoted with `os.replace`, which is atomic within a filesystem. The failure mode this
+rules out is the one that matters — a file at the real name, in the folder the user opens,
+holding half a poster. A missing file is a failure the user can see; a truncated PNG under a
+plausible name is one they find later. `BaseException` (including `KeyboardInterrupt`) also
+discards the temp file on the way out, so nothing is left behind either.
 
 ### Render pipeline refactor (render.py)
 
@@ -165,8 +209,8 @@ The CLI keeps its prints; callback default is None.
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | Static UI |
-| `GET /api/bootstrap` | Themes (name, description, all 11 colors — feeds paint chips), presets, curated font list, recents (from `coords_*.pkl`), cache size |
-| `POST /api/settings` | Full settings object → validated, stored; returns resolved dimensions, `needs_fetch`, per-field errors |
+| `GET /api/bootstrap` | Themes (name, description, all 11 colors — feeds paint chips), presets, curated font list, recents (from `coords_*.pkl`), cache size, and `defaults` = the **live session's** settings (see above) |
+| `POST /api/settings` | Full settings object → validated, stored; returns resolved dimensions, `needs_fetch`, per-field errors. Full replace: an omitted field resets to its default |
 | `POST /api/load` | Start the OSM job for current settings (409 if one runs) |
 | `GET /api/events` | SSE stream of progress events |
 | `POST /api/preview` | Render current settings at 96 DPI from session data → PNG bytes (newest-wins) |
