@@ -115,6 +115,18 @@ EXPORT_WRITE_FAIL = {
     "title": "Couldn't save the file.",
     "body": "Check that `posters/` exists and is writable.",
 }
+# Not in §5: the spec never contemplated Clear cache being pressed while an
+# export is running. Clearing drops the session's fetched data (see
+# StudioSession.forget_loaded) and export_poster reads that data on the render
+# worker, minutes after the click -- so a clear that went through would answer
+# 200 and leave the user with a real filename holding a poster with no map on
+# it. Refused rather than queued: an export finishes, and a clear that landed
+# the moment the user stopped watching is the same silent surprise.
+CACHE_BUSY = {
+    "title": "An export is still running.",
+    "body": "Clearing the cache now would empty the poster it's drawing. "
+            "Try again when it's finished.",
+}
 # Not in §5: the render queue only refuses work while the server is shutting
 # down. An export is never superseded, so this is the one way it can end
 # without either a file or a failure -- and it has to say so rather than answer

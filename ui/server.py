@@ -19,6 +19,7 @@ from ui.export import (
     ExportError,
     clear_caches,
     reveal_in_file_manager,
+    reveal_posters_dir,
     safe_detail,
     safe_poster_path,
 )
@@ -231,7 +232,20 @@ def create_app() -> FastAPI:
 
     @app.post("/api/reveal")
     def reveal(payload: dict = Body(default={})) -> Response:
-        """Show the file in Finder/Explorer -- the other half of §3.7."""
+        """
+        Show the file in Finder/Explorer -- the other half of §3.7.
+
+        With no name at all, the output folder itself: §2.7 says Open always
+        works, and before the first export there is no file to point at.
+
+        Exactly those two cases and nothing between them. A name that is there
+        is still confined to the folder and to the shape this server's own
+        exports have, so `""` and `7` stay refusals rather than becoming a
+        second, sloppier way of asking for the directory.
+        """
+        if "name" not in payload:
+            reveal_posters_dir()
+            return JSONResponse({"ok": True}, headers=NO_STORE)
         name = payload.get("name")
         path = safe_poster_path(name if isinstance(name, str) else "")
         if path is None:
@@ -252,10 +266,30 @@ def create_app() -> FastAPI:
         again (see StudioSession.forget_loaded). The settings echo rides along
         for the same reason every other verdict does -- the client renders the
         server's answer rather than working out for itself what a clear did.
+
+        Refused while an export is running, with the same 409 /api/export
+        answers a second click with. forget_loaded blanks session.data and
+        export_poster reads that data lazily on the render worker -- queue wait
+        plus a render_options that may spend seconds downloading a font -- so a
+        clear landing inside that window leaves the export writing a real
+        filename over a placeholder poster with no map on it, and answering 200
+        while it does.
+
+        The whole clear is done under the session lock, not only the check:
+        export_slot claims itself under that same lock, so this is what stops an
+        export starting between the check and the forget. It is held across the
+        unlinks too, which delays a settings POST by the length of a delete
+        sweep -- the cost of the one click that has to be atomic against an
+        export, and the alternative is the same torn window a lock-free check
+        leaves open.
         """
-        result = clear_caches()
         session = get_session(app)
         with session.lock:
+            if session.is_exporting():
+                return JSONResponse({"kind": "busy",
+                                     **copy.formatted(copy.CACHE_BUSY)},
+                                    status_code=409, headers=NO_STORE)
+            result = clear_caches()
             session.forget_loaded()
             echo = settings_response(session)
         return JSONResponse({**result, "cache_bytes": cache_size_bytes(),

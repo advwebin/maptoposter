@@ -658,7 +658,15 @@ class StudioSession:
                     self._exporting = False
 
     def is_exporting(self) -> bool:
-        return self._exporting
+        """
+        Whether the one export slot is claimed, read under the lock.
+
+        Callers act on this: /api/cache/clear refuses while an export is in
+        flight, and it decides that under the same lock export_slot claims
+        itself under, so the answer cannot go stale between the two.
+        """
+        with self.lock:
+            return self._exporting
 
     def export_poster(self) -> dict:
         """

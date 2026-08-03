@@ -24,10 +24,6 @@ const CACHE_TOOLTIP = "Downloaded map data, kept so cities you've loaded before 
 // requires it, so the row says why rather than offering a switch.
 const ATTRIBUTION = "Every poster credits © OpenStreetMap contributors. "
   + "OpenStreetMap data requires it.";
-// §4.7 wants a reason on every disabled control and §5 has none for this one:
-// Open reveals the last file this tab exported, and before the first export
-// there is no file to reveal.
-const REVEAL_REASON = "Available once you've exported a poster.";
 
 // ui.settings.MAX_PIXELS_PER_SIDE, mirrored so the field never offers a number
 // the echo will move.
@@ -99,18 +95,19 @@ export function mountAdvanced(root) {
   /* ------------------------------------------------------------- folder */
 
   const folder = el("p", { id: "output-folder", class: "num" });
+  // §2.7: Open always works. It reveals the last file this tab exported when
+  // there is one, and opens the folder named right above it when there is not
+  // -- which is the whole reason the path is on screen. Never disabled, so it
+  // carries no §4.7 reason: there is no state in which it does nothing.
   const reveal = el("button", {
     type: "button", id: "reveal-folder", textContent: "Open",
-    "aria-describedby": "reveal-reason",
     // A reveal that fails says nothing: there is nothing for the user to do
     // about a file manager that would not open.
     onclick: () => {
       const last = store.get().view.lastExport;
-      if (last) api.reveal(last.filename).catch(() => {});
+      api.reveal(last?.filename).catch(() => {});
     },
   });
-  const revealReason = el("p", { id: "reveal-reason", class: "help", hidden: true,
-                                 textContent: REVEAL_REASON });
 
   /* -------------------------------------------------------------- cache */
 
@@ -151,7 +148,7 @@ export function mountAdvanced(root) {
     el("p", { class: "field-label", textContent: "Orientation lock" }),
     orientation.node,
     el("p", { class: "field-label", textContent: "Output folder" }),
-    folder, reveal, revealReason,
+    folder, reveal,
     el("p", { class: "field-label", textContent: "Cached map data" }),
     el("div", { class: "cache-row" }, [cacheSize, clear]),
     cacheError,
@@ -173,13 +170,6 @@ export function mountAdvanced(root) {
   // back (store.js's notify contract).
   function render(state) {
     const server = state.server;
-
-    // Open reveals the last file this tab wrote, which before the first export
-    // does not exist.
-    const last = state.view.lastExport;
-    reveal.disabled = !last;
-    reveal.title = last ? "" : REVEAL_REASON;
-    revealReason.hidden = Boolean(last);
 
     orientation.render(state.settings.orientation ?? "");
 

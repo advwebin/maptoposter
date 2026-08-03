@@ -216,6 +216,37 @@ def reveal_in_file_manager(path: Path) -> None:
         subprocess.run(["xdg-open", str(path.parent)], check=False)
 
 
+def reveal_posters_dir() -> None:
+    """
+    Open the output folder itself (§2.7's Open button, before any export).
+
+    Not reveal_in_file_manager with the folder handed to it: all three of its
+    branches take a *sibling* view of what they are given -- `open -R` and
+    `explorer /select,` select the thing inside its parent, and the Linux branch
+    opens `path.parent` outright -- so every one of them would open the folder
+    that *contains* posters/ rather than posters/ itself.
+
+    The folder is created if it is missing, because `maptoposter-ui` may never
+    have exported anything and §2.7's Open has to work anyway; write_poster
+    creates the same directory the same way. POSTERS_DIR is read here rather
+    than captured, like every other use of it in this module.
+    """
+    directory = Path(POSTERS_DIR)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # Same judgement as check=False below: a folder that will not be created
+        # is not something the user can act on, and there is nothing else for
+        # this request to report.
+        pass
+    if sys.platform == "darwin":
+        subprocess.run(["open", str(directory)], check=False)
+    elif os.name == "nt":
+        subprocess.run(["explorer", str(directory)], check=False)
+    else:
+        subprocess.run(["xdg-open", str(directory)], check=False)
+
+
 def clear_caches() -> dict:
     """
     Delete what this app put in the cache: its pickles and the responses (§2.7).

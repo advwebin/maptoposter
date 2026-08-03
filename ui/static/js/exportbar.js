@@ -74,9 +74,16 @@ export function mountExportBar(root) {
   // A disabled button gets no pointer events in Firefox, so the tooltip is the
   // one explanation the people most likely to need it never see.
   const reason = el("p", { id: "export-reason", class: "help", hidden: true });
+  // Created disabled, because paint() early-returns while `server` is null and
+  // there is no state before the first settings echo in which exporting means
+  // anything: the session has no city, and /api/export answers a placeholder
+  // poster with a real filename rather than refusing. It stays disabled for
+  // good if boot's pushSettings fatals, which is the right answer to a server
+  // that never spoke. paint() re-enables on the first echo that allows it.
   const button = el("button", {
     id: "export-button", type: "button", class: "primary", title: EXPORT_TOOLTIP,
     "aria-describedby": "export-reason", textContent: "Export poster",
+    disabled: true,
     onclick: () => runExport(),
   });
 

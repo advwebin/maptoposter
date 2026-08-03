@@ -71,11 +71,15 @@ export const api = {
     return fetch("/api/export", { method: "POST" }).then(json);
   },
 
+  // No name means the output folder itself, which is what Advanced's Open
+  // button asks for before the first export. The key is left out rather than
+  // sent as null: the server takes an absent name as the folder and a present
+  // one as a file it must confine, and those are the only two cases it has.
   reveal(name) {
     return fetch("/api/reveal", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(name ? { name } : {}),
     }).then(json);
   },
 

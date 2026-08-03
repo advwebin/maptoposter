@@ -3,6 +3,7 @@
 import inspect
 import os
 import re
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 import create_map_poster
 import osm_fetch
+from render import FetchedData
 from ui import catalog as catalog_module
 from ui import copy
 from ui import export as export_module
@@ -475,12 +477,49 @@ def test_reveal_is_path_confined(posters_dir, monkeypatch):
                for part in calls[0])
 
 
-def test_reveal_without_a_name_is_404(posters_dir, monkeypatch):
+def test_reveal_without_a_name_opens_the_output_folder(posters_dir, monkeypatch):
+    """
+    §2.7: Open always works, so before the first export it opens posters/ itself.
+
+    Not reveal_in_file_manager's job: every one of its branches takes a sibling
+    view of what it is handed, so pointing it at the folder would open whatever
+    contains it.
+    """
+    calls = []
+    monkeypatch.setattr(export_module.subprocess, "run",
+                        lambda *a, **kw: calls.append(a[0]))
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.post("/api/reveal", json={}).status_code == 200
+    tool = "open" if sys.platform == "darwin" else (
+        "explorer" if os.name == "nt" else "xdg-open")
+    assert calls == [[tool, str(posters_dir)]]
+    # The select flags are what would open the parent instead of this folder.
+    assert not any(part.startswith("-R") or part.startswith("/select")
+                   for part in calls[0])
+
+
+def test_reveal_makes_the_output_folder_it_opens(tmp_path, monkeypatch):
+    """A fresh install has never exported, so the folder is not there yet -- and
+    a button that opens nothing is exactly what §2.7's "always works" rules out."""
+    directory = tmp_path / "posters"
+    monkeypatch.setattr(export_module, "POSTERS_DIR", directory)
+    calls = []
+    monkeypatch.setattr(export_module.subprocess, "run",
+                        lambda *a, **kw: calls.append(a[0]))
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.post("/api/reveal", json={}).status_code == 200
+    assert directory.is_dir()
+    assert calls[0][-1] == str(directory)
+
+
+def test_reveal_with_a_name_it_cannot_confine_is_still_404(posters_dir, monkeypatch):
+    """Absent means the folder; present means a file, confined. Nothing between."""
     monkeypatch.setattr(export_module.subprocess, "run",
                         lambda *a, **kw: pytest.fail("nothing to reveal"))
     with TestClient(create_app(), base_url=BASE_URL) as client:
-        assert client.post("/api/reveal", json={}).status_code == 404
         assert client.post("/api/reveal", json={"name": 7}).status_code == 404
+        assert client.post("/api/reveal", json={"name": ""}).status_code == 404
+        assert client.post("/api/reveal", json={"name": None}).status_code == 404
 
 
 # -- cache (§2.7) ---------------------------------------------------------
@@ -533,6 +572,62 @@ def test_the_cache_directory_is_anchored_not_relative_to_the_cwd(tmp_path,
     monkeypatch.chdir(tmp_path)
     assert Path(osm_fetch.CACHE_DIR).is_absolute()
     assert Path(osm_fetch.CACHE_DIR).parent == Path(osm_fetch.__file__).resolve().parent
+
+
+def test_clear_cache_is_refused_while_an_export_is_running(posters_dir, cache_dirs,
+                                                           monkeypatch):
+    """
+    §2.7 against §3.7: forget_loaded blanks session.data, and export_poster
+    reads that data lazily on the render worker.
+
+    So a clear landing while an export waits its turn in the queue -- or while
+    render_options is downloading a font -- hands the user a real filename
+    holding a poster with no map on it, and answers 200 while it does. 409 is a
+    state, not an error: the same answer /api/export gives a second click.
+    """
+    app = create_app()
+    session = get_session(app)
+    pickle = cache_dirs / "graph_1_2_667_all.pkl"
+    pickle.write_bytes(b"0" * 100)
+
+    # The queue is blocked, so the export owns the slot without having started:
+    # exactly the window the clear used to walk into.
+    gate = threading.Event()
+    session.renders.submit(lambda: gate.wait(10))
+    submitted = threading.Semaphore(0)
+    original = session.renders.submit
+
+    def spy(fn, *, droppable):
+        job = original(fn, droppable=droppable)
+        submitted.release()
+        return job
+
+    monkeypatch.setattr(session.renders, "submit", spy)
+    data = FetchedData(graph=None, water=None, parks=None, point=(0.0, 0.0))
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        session.data = data
+        session.mark_loaded("Venice, Italy", edge_count=84213)
+        exported: list = []
+        thread = threading.Thread(
+            target=lambda: exported.append(client.post("/api/export")))
+        thread.start()
+        assert submitted.acquire(timeout=10)         # the export slot is claimed
+        refused = client.post("/api/cache/clear")
+        assert refused.status_code == 409
+        assert refused.json() == {"kind": "busy", **copy.formatted(copy.CACHE_BUSY)}
+        # Neither half of what the export is about to read was touched.
+        assert session.data is data
+        assert session.loaded is not None
+        assert pickle.read_bytes() == b"0" * 100
+        gate.set()
+        thread.join(10)
+        assert exported[0].status_code == 200
+        # And the same click goes through the moment the export is finished.
+        cleared = client.post("/api/cache/clear")
+    assert cleared.status_code == 200
+    assert cleared.json()["removed"] == 1
+    assert not pickle.exists()
 
 
 def test_clear_cache_leaves_the_ui_able_to_load_again(cache_dirs):

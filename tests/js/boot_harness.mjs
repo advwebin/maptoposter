@@ -462,11 +462,23 @@ let exportGate = null;
 let exportVerdict = null;
 let exports = 0;
 
+// The same trick one endpoint earlier: every panel mounts before the first
+// settings echo lands, and holding that echo is the only way to look at the UI
+// in the state a user sees while the server is still answering.
+let settingsGate = null;
+// §2.7's Open sends a name or does not, and the server's two branches are the
+// whole of what it accepts -- so what the button actually posts is the contract.
+const reveals = [];
+// §4.5: an export in flight makes Clear cache a 409, and the panel has to say
+// so rather than swallowing it.
+let cacheVerdict = null;
+
 const calls = [];
 globalThis.fetch = async (url, options) => {
   calls.push(`${options?.method ?? "GET"} ${url}`);
   if (url === "/api/bootstrap") return { ok: true, status: 200, json: async () => BOOTSTRAP };
   if (url === "/api/settings") {
+    if (settingsGate) await settingsGate;
     // The echo is the server's, not the client's draft -- but it agrees with the
     // draft here, because the real one normalises rather than invents.
     Object.assign(server.settings, JSON.parse(options.body));
@@ -507,8 +519,17 @@ globalThis.fetch = async (url, options) => {
                                   bytes: 2481011, format: server.settings.format,
                                   export_id: exports }) };
   }
-  if (url === "/api/reveal") return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  if (url === "/api/reveal") {
+    reveals.push(JSON.parse(options.body));
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  }
   if (url === "/api/cache/clear") {
+    // ui.server.cache_clear: refused while an export is running, because
+    // forget_loaded blanks the data that export is about to render from.
+    if (cacheVerdict) {
+      return { ok: false, status: cacheVerdict.status,
+               json: async () => cacheVerdict.payload };
+    }
     // ui.session.forget_loaded: the download this map came from is what was
     // just deleted, so the session stops claiming the city is loaded.
     server.loaded = null;
@@ -533,22 +554,47 @@ await writeFile(path.join(work, "package.json"), '{"type":"module"}\n');
 const settle = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 
 try {
-  await import(pathToFileURL(path.join(work, "app.js")).href);
-  await settle(250);                       // let boot()'s awaits and the first preview land
-
   const id = (name) => document.getElementById(name);
   const textOf = (name) => id(name)?.textContent ?? null;
 
-  check(calls.includes("GET /api/bootstrap"), "boot never asked for /api/bootstrap");
+  /* --- what the page is while the server is still answering --------------- */
+
+  // Every panel mounts before the first settings echo, and several of them
+  // early-return until it arrives. This is the window a user really sees on a
+  // slow first request -- and the one boot lands in for good if pushSettings
+  // fatals -- so it is asserted rather than settled through.
+  let releaseSettings;
+  settingsGate = new Promise((resolve) => { releaseSettings = resolve; });
+  await import(pathToFileURL(path.join(work, "app.js")).href);
+  await settle(250);
   check(calls.includes("POST /api/settings"), "boot never posted /api/settings");
+  check(id("export-button") !== null, "the export bar did not mount");
+  // §2.6: exportbar.paint() early-returns while `server` is null, so a button
+  // created enabled is pressable against a session with nothing in it -- and
+  // /api/export answers that with a placeholder poster under a real filename.
+  check(id("export-button").disabled === true,
+        "Export was pressable before the first settings echo");
+  // §2.7: Open always works, including here -- it opens the folder named right
+  // above it, which exists whether or not anything has been exported into it.
+  check(id("reveal-folder").disabled === false,
+        "Open was disabled before the first export");
+  id("reveal-folder").click();
+  await settle();
+  check(JSON.stringify(reveals[0]) === "{}",
+        `Open sent ${JSON.stringify(reveals[0])} with nothing exported yet`);
+
+  releaseSettings();
+  settingsGate = null;
+  await settle(250);                       // let boot()'s awaits and the first preview land
+
+  check(calls.includes("GET /api/bootstrap"), "boot never asked for /api/bootstrap");
   check(textOf("context-line") === "No city yet · Terracotta · A3",
         `context line: ${JSON.stringify(textOf("context-line"))}`);
   check(sse !== null, "boot never opened the event stream");
 
   /* --- §2.6 the export bar, before there is anything to export ----------- */
 
-  check(id("export-button") !== null && id("format-select") !== null,
-        "the export bar did not mount");
+  check(id("format-select") !== null, "the export bar did not mount");
   check(id("export-button").disabled === true,
         "Export was pressable with no city loaded");
   check(id("export-button").title === "Load a city first.",
@@ -1448,6 +1494,11 @@ try {
   id("reveal-folder").click();
   await settle();
   check(calls.includes("POST /api/reveal"), "Open revealed nothing");
+  // With an export behind it, the same button points at the file rather than at
+  // the folder -- the server's other branch, and the only one that is confined.
+  check(/^venice_terracotta_\d{8}_\d{6}\.png$/
+    .test(reveals[reveals.length - 1].name ?? ""),
+        `Open sent ${JSON.stringify(reveals[reveals.length - 1])} after an export`);
 
   // §7: a radiogroup, so the arrows move the selection and Tab leaves it.
   const locks = document.querySelectorAll("#adv-orientation [role=radio]");
@@ -1488,9 +1539,30 @@ try {
   check(id("clear-cache").title === "Downloaded map data, kept so cities you've "
         + "loaded before open instantly.",
         `cache tooltip: ${id("clear-cache").title}`);
+  // §4.5 at the other button: a clear that landed mid-export would blank the
+  // data that export is about to render from, so the server refuses with a 409
+  // -- and the panel's one error path has to show the sentence it came with
+  // rather than swallowing a rejection it was not expecting.
+  cacheVerdict = {
+    status: 409,
+    payload: { kind: "busy", title: "An export is still running.",
+               body: "Clearing the cache now would empty the poster it's drawing. "
+                     + "Try again when it's finished." },
+  };
+  id("clear-cache").click();
+  await settle();
+  check(id("cache-error").hidden === false, "a refused Clear cache said nothing");
+  check(textOf("cache-error") === "An export is still running. Clearing the cache "
+        + "now would empty the poster it's drawing. Try again when it's finished.",
+        `refused clear: ${JSON.stringify(textOf("cache-error"))}`);
+  check(textOf("cache-size") === "4.0 KB",
+        `a refused clear moved the cache size to ${textOf("cache-size")}`);
+  cacheVerdict = null;
+
   id("clear-cache").click();
   await settle();
   check(calls.includes("POST /api/cache/clear"), "Clear cache never reached the server");
+  check(id("cache-error").hidden === true, "the refusal outlived the clear that worked");
   check(textOf("cache-size") === "0 B", `cache size after clearing: ${textOf("cache-size")}`);
   check(load.disabled === false, "Clear cache left Load disabled with a cold cache");
   check(load.textContent === "Load city", `load label after clearing: ${load.textContent}`);
