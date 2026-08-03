@@ -27,7 +27,7 @@ from ui import copy
 from ui.catalog import CURATED_FONTS
 from ui.events import EventBus
 from ui.export import write_poster
-from ui.logo import LogoUpload
+from ui.logo import MEDIA_TYPE_BY_FORMAT, LogoUpload
 from ui.logo import discard as discard_logo
 from ui.renderqueue import RenderQueue
 from ui.settings import (
@@ -154,6 +154,28 @@ class StudioSession:
         return {"label": self.loaded.label, "edge_count": self.loaded.edge_count,
                 "partial_layers": list(self.loaded.partial_layers),
                 "city": self.loaded.city, "distance": self.loaded.distance}
+
+    def forget_loaded(self) -> None:
+        """
+        Drop the last OSM job's record, and the data it produced (§2.7).
+
+        Clearing the cache deletes the download this map was made from, but the
+        session's claim that the city is "already loaded" outlives the files:
+        needs_fetch stays False, the Load button stays disabled on "This map is
+        already loaded", and there is no way left to fetch the city whose
+        download was just deleted.
+
+        Forgetting the whole job rather than only flipping needs_fetch, because
+        §3.6's three staleness signals are one verdict: needs_fetch drives the
+        button, the dirty dot and the stale banner together, and the banner's
+        sentence is about settings the user changed. Nobody changed anything
+        here. With the job forgotten, all three are simply off, the button
+        reads "Load city" again, and the stage goes back to §3.1's invitation --
+        which is what a button labelled "Clear cache" said it would do.
+        """
+        with self.lock:
+            self.data = None
+            self.loaded = None
 
     def mark_loaded(self, label: str, edge_count: int = 0, partial=()) -> None:
         """Record a completed job. Tests use it directly to skip the network."""
@@ -481,6 +503,34 @@ class StudioSession:
                 return None
             return {"filename": self.logo.filename, "width": self.logo.width,
                     "height": self.logo.height, "format": self.logo.fmt}
+
+    def logo_notices(self) -> list:
+        """
+        §4.5's notices about the logo that is installed now.
+
+        Carried in the settings echo alongside logo_summary because the upload
+        response is the only other place they exist, and a page that reloads
+        never saw it: without this the JPEG-transparency hint disappears while
+        the JPEG it is about is still on the poster.
+        """
+        with self.lock:
+            if self.logo is None:
+                return []
+            return [dict(notice) for notice in self.logo.notices]
+
+    def logo_file(self) -> tuple[str, str] | None:
+        """
+        (path, media type) of the stored logo, for GET /api/logo.
+
+        The panel shows the file the user just picked from an object URL it
+        made itself; a page booting into a session that already has a logo has
+        no such file, and the temp path is not something a browser may be given.
+        """
+        with self.lock:
+            if self.logo is None:
+                return None
+            return (self.logo.path,
+                    MEDIA_TYPE_BY_FORMAT.get(self.logo.fmt, "application/octet-stream"))
 
     def logo_spec(self, settings: Settings | None = None,
                   resolved: Resolved | None = None) -> LogoSpec | None:

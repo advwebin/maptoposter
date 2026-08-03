@@ -510,7 +510,8 @@ def test_clear_cache_leaves_everything_it_did_not_write(cache_dirs):
     (cache_dirs / "notes.txt").write_bytes(b"mine")
     with TestClient(create_app(), base_url=BASE_URL) as client:
         payload = client.post("/api/cache/clear").json()
-    assert payload == {"removed": 1, "freed_bytes": 100, "cache_bytes": 0}
+    assert {key: payload[key] for key in ("removed", "freed_bytes", "cache_bytes")} \
+        == {"removed": 1, "freed_bytes": 100, "cache_bytes": 0}
     assert (cache_dirs / "webpack-cache" / "0.pack").read_bytes() == b"0" * 4000
     assert (cache_dirs / "notes.txt").read_bytes() == b"mine"
 
@@ -519,7 +520,8 @@ def test_clearing_an_empty_cache_reports_nothing(cache_dirs, monkeypatch):
     monkeypatch.setattr(catalog_module, "CACHE_DIR", cache_dirs / "gone")
     with TestClient(create_app(), base_url=BASE_URL) as client:
         payload = client.post("/api/cache/clear").json()
-    assert payload == {"removed": 0, "freed_bytes": 0, "cache_bytes": 0}
+    assert {key: payload[key] for key in ("removed", "freed_bytes", "cache_bytes")} \
+        == {"removed": 0, "freed_bytes": 0, "cache_bytes": 0}
 
 
 def test_the_cache_directory_is_anchored_not_relative_to_the_cwd(tmp_path,
@@ -531,6 +533,41 @@ def test_the_cache_directory_is_anchored_not_relative_to_the_cwd(tmp_path,
     monkeypatch.chdir(tmp_path)
     assert Path(osm_fetch.CACHE_DIR).is_absolute()
     assert Path(osm_fetch.CACHE_DIR).parent == Path(osm_fetch.__file__).resolve().parent
+
+
+def test_clear_cache_leaves_the_ui_able_to_load_again(cache_dirs):
+    """
+    §2.7 with the Task 14 carry: the files this map was downloaded from are
+    exactly what the button deletes, so a session that goes on claiming the city
+    is loaded leaves Load disabled on "This map is already loaded" -- with no way
+    left to fetch the city whose download was just deleted.
+    """
+    app = create_app()
+    session = get_session(app)
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/settings", json=VENICE)
+        session.mark_loaded("Venice, Italy", edge_count=84213)
+        assert session.needs_fetch() is False
+        payload = client.post("/api/cache/clear").json()
+        # And the same verdict on the next question anyone asks.
+        echo = client.post("/api/settings", json=VENICE).json()
+    assert payload["server"]["needs_fetch"] is True
+    assert payload["server"]["loaded"] is None
+    # §3.6's banner is about settings the user changed, and nobody changed any.
+    assert payload["server"]["stale"] is None
+    assert (echo["needs_fetch"], echo["loaded"], echo["stale"]) == (True, None, None)
+
+
+def test_clear_cache_drops_the_data_the_forgotten_map_was_drawn_from(cache_dirs):
+    """The record and the graph go together: a session claiming no map while
+    still rendering one would export a poster of a city it says it hasn't got."""
+    app = create_app()
+    session = get_session(app)
+    session.data = object()
+    session.mark_loaded("Venice, Italy")
+    with TestClient(app, base_url=BASE_URL) as client:
+        client.post("/api/cache/clear")
+    assert session.data is None and session.loaded is None
 
 
 def test_clear_cache_survives_a_file_it_cannot_delete(cache_dirs, monkeypatch):

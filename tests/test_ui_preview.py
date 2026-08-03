@@ -350,7 +350,10 @@ def test_a_font_failure_is_announced_on_the_bus(session, monkeypatch):
 
 
 def test_above_title_falls_back_when_the_title_is_not_at_the_bottom(session):
-    session.logo = SimpleNamespace(path="logo.png")
+    # The whole LogoUpload shape, not just the path: the settings echo describes
+    # the installed logo (§2.5's reload path) and reads every field of it.
+    session.logo = SimpleNamespace(path="logo.png", filename="logo.png", width=10,
+                                   height=10, fmt="PNG", notices=[])
     session.apply_settings({**DEFAULT_SETTINGS, "logo_position": "above-title",
                             "text_position": "bottom"})
     assert session.logo_spec().position == "above-title"

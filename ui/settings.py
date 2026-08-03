@@ -400,6 +400,11 @@ def settings_response(session) -> dict:
         # font_error event -- the download happens on the render worker, long
         # after the POST that asked for the family was answered.
         "font_error": session.font_error(),
+        # §2.5: the session owns the upload, so the panel's four controls are
+        # restored from here on a reload rather than from the upload response
+        # the reloaded page never saw. The bytes behind it are GET /api/logo.
+        "logo": session.logo_summary(),
+        "logo_notices": session.logo_notices(),
         "distance_caption": distance_caption(s.distance),
         "fetch_radius": fetch_radius(s, resolved.size),
         "needs_fetch": session.needs_fetch(),

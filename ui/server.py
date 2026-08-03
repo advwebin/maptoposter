@@ -24,6 +24,7 @@ from ui.export import (
 )
 from ui.logo import validate_logo
 from ui.session import get_session
+from ui.settings import settings_response
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_PORT = 8765
@@ -234,11 +235,24 @@ def create_app() -> FastAPI:
 
     @app.post("/api/cache/clear")
     def cache_clear() -> Response:
-        """Empty both caches and answer with what is left, so the panel never
-        has to guess at the number it shows next to the button (§2.7)."""
+        """
+        Empty both caches and answer with what is left, so the panel never has
+        to guess at the number it shows next to the button (§2.7).
+
+        The session forgets its loaded map in the same breath: the download it
+        came from is what was just deleted, and a session that goes on claiming
+        the city is already loaded leaves Load disabled with no way to fetch it
+        again (see StudioSession.forget_loaded). The settings echo rides along
+        for the same reason every other verdict does -- the client renders the
+        server's answer rather than working out for itself what a clear did.
+        """
         result = clear_caches()
-        return JSONResponse({**result, "cache_bytes": cache_size_bytes()},
-                            headers=NO_STORE)
+        session = get_session(app)
+        with session.lock:
+            session.forget_loaded()
+            echo = settings_response(session)
+        return JSONResponse({**result, "cache_bytes": cache_size_bytes(),
+                             "server": echo}, headers=NO_STORE)
 
     @app.post("/api/logo")
     def upload_logo(file: UploadFile = File(...),
@@ -274,6 +288,25 @@ def create_app() -> FastAPI:
             session.set_logo(upload)
             return JSONResponse({"logo": session.logo_summary(),
                                  "notices": upload.notices})
+
+    @app.get("/api/logo")
+    def current_logo() -> Response:
+        """
+        The stored logo's own bytes, for a panel that did not upload it.
+
+        §2.5's chip shows a thumbnail of the file the user picked, from an
+        object URL the browser made out of the File itself. A reloaded page has
+        the logo -- the session outlives the tab -- and no File to make one
+        from, so the bytes have to be fetchable. no-store because this one URL
+        stands for whatever logo is installed now: a cached copy of it would
+        show the previous logo beside the new one's name.
+        """
+        found = get_session(app).logo_file()
+        if found is None:
+            return JSONResponse({"kind": "not_found"}, status_code=404,
+                                headers=NO_STORE)
+        path, media_type = found
+        return FileResponse(path, media_type=media_type, headers=NO_STORE)
 
     @app.delete("/api/logo")
     def remove_logo() -> JSONResponse:

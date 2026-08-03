@@ -25,6 +25,11 @@ ALLOWED_SUFFIXES = (".png", ".jpg", ".jpeg")
 # enough (a JPEG saved as .png) that the stored file is named after this.
 SUFFIX_BY_FORMAT = {"PNG": ".png", "JPEG": ".jpg"}
 
+# What GET /api/logo answers with. Keyed off the same verdict for the same
+# reason: a JPEG uploaded as .png is served as the JPEG it is, not as the PNG
+# its name claimed.
+MEDIA_TYPE_BY_FORMAT = {"PNG": "image/png", "JPEG": "image/jpeg"}
+
 TEMP_PREFIX = "maptoposter_logo_"
 
 # A name long enough to fill the panel, or one carrying a control character,

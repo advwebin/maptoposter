@@ -302,6 +302,55 @@ def test_a_temp_file_the_server_cannot_write_answers_the_error_envelope(monkeypa
     assert "No space left" in response.json()["body"]
 
 
+# -- surviving a reload (§2.5) -------------------------------------------
+
+
+def test_the_settings_echo_describes_the_installed_logo():
+    """
+    The session outlives the tab. Without this the four §2.5 controls are only
+    ever revealed by the upload response, so a reloaded page shows an empty drop
+    zone while the poster it is looking at plainly has the logo on it.
+    """
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        before = client.post("/api/settings", json=DEFAULT_SETTINGS).json()
+        client.post("/api/logo", files={"file": ("mark.jpg", _jpeg_bytes(),
+                                                 "image/jpeg")})
+        after = client.post("/api/settings", json=DEFAULT_SETTINGS).json()
+        removed = client.delete("/api/logo") and client.post(
+            "/api/settings", json=DEFAULT_SETTINGS).json()
+    assert before["logo"] is None and before["logo_notices"] == []
+    assert after["logo"] == {"filename": "mark.jpg", "width": 200, "height": 100,
+                             "format": "JPEG"}
+    # §4.5's notice is about the file that is still on the poster, so it comes
+    # back with it rather than living only in the upload response.
+    assert after["logo_notices"][0]["body"].startswith("JPEGs have no transparency")
+    assert removed["logo"] is None and removed["logo_notices"] == []
+
+
+def test_the_stored_logo_is_fetchable_for_a_panel_that_did_not_upload_it():
+    """A reloaded page has no File to make an object URL from (§2.5's chip)."""
+    blob = _png_bytes()
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        assert client.get("/api/logo").status_code == 404
+        client.post("/api/logo", files={"file": ("mark.png", blob, "image/png")})
+        response = client.get("/api/logo")
+        assert response.status_code == 200
+        assert response.content == blob
+        assert response.headers["content-type"].startswith("image/png")
+        # The URL stands for whatever logo is installed now: a cached copy would
+        # show the previous one beside the new one's name.
+        assert response.headers["cache-control"] == "no-store"
+        client.delete("/api/logo")
+        assert client.get("/api/logo").status_code == 404
+
+
+def test_the_served_logo_follows_the_decoder_not_the_extension():
+    with TestClient(create_app(), base_url=BASE_URL) as client:
+        client.post("/api/logo", files={"file": ("mark.png", _jpeg_bytes(),
+                                                 "image/png")})
+        assert client.get("/api/logo").headers["content-type"].startswith("image/jpeg")
+
+
 # -- cross-origin writes (§ not in the spec; found reviewing this endpoint) --
 
 
