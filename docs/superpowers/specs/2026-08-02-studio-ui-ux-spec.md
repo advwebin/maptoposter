@@ -1042,6 +1042,60 @@ which are uppercase. No exclamation marks anywhere. No "Oops". No "Please".
 | Broken theme file | 1 theme file couldn't be read — `mytheme.json` |
 | Export write fail | **Couldn't save the file.** Check that `posters/` exists and is writable. |
 
+#### Added during implementation
+
+Ten failures the drafted table did not contemplate. Each one is a state the
+server can genuinely reach and had no words for, so it was written during
+implementation rather than designed here — and **`ui/copy.py` is the source of
+truth for all ten**: they are reproduced below verbatim, and a change to the
+wording is a change to that module, echoed back here. `{detail}` interpolates
+the underlying exception or errno text, which in each case is the only
+actionable thing there is to say.
+
+| Situation | Message | `ui.copy` |
+|---|---|---|
+| Logo temp-write fail | **Couldn't save the logo.** {detail} | `LOGO_STORE_FAIL` |
+| Cross-origin write | **Blocked a request from another site.** Studio only accepts changes from its own page. | `CROSS_ORIGIN` |
+| Zero or negative pixels | **Width and height must be at least 1 px.** | `PIXELS_POSITIVE` |
+| Unparseable latitude | **That isn't a latitude.** Use 38.7077 or 38°42'27"N. | `BAD_LATITUDE` |
+| Unparseable longitude | **That isn't a longitude.** Use -9.1366 or 9°08'12"W. | `BAD_LONGITUDE` |
+| Latitude out of range | **Latitude must be between -90 and 90.** | `LATITUDE_RANGE` |
+| Longitude out of range | **Longitude must be between -180 and 180.** | `LONGITUDE_RANGE` |
+| Clear cache during an export | **An export is still running.** Clearing the cache now would empty the poster it's drawing. Try again when it's finished. | `CACHE_BUSY` |
+| Export refused at shutdown | **Studio is shutting down.** The export didn't run — nothing was written. | `EXPORT_CANCELLED` |
+| Render fail | **Couldn't draw the poster.** {detail} | `RENDER_FAIL` |
+
+Why each one exists, since none of them is a wording choice:
+
+- **Logo temp-write fail** — a full disk or a read-only temp dir is not
+  something the user's *file* caused, so none of the three §4.5 verdicts fits;
+  "try exporting it again as a PNG" would send them to fix a file that is fine.
+- **Cross-origin write** — the answer to another site's page posting into the
+  Studio server through the user's browser. Nobody using Studio should ever see
+  it (see `ui.server.WriteGuard`).
+- **Zero or negative pixels** — §2.5's controls cannot produce a zero, but a
+  hand-edited request can.
+- **The four coordinate messages** — §2.1's fields accept decimal *or* DMS, so
+  they are the only free-text fields in the app that can be wrong in a way the
+  user has to fix. Without them an unparseable latitude reaches
+  `lat_lon_parser` inside the load job and returns as *"Couldn't find Lisbon,
+  Portugal"* attached to the Country field — an error pointing at the one field
+  that had nothing to do with it. The bodies repeat §5's own placeholders, so
+  the accepted formats are stated where the mistake was made.
+- **Clear cache during an export** — clearing drops the session's fetched data
+  while `export_poster` is still reading it on the render worker, minutes after
+  the click, so a clear that went through would answer `200` and leave a real
+  filename holding a poster with no map on it. Refused rather than queued: a
+  clear that landed the moment the user stopped watching is the same silent
+  surprise.
+- **Export refused at shutdown** — the render queue only refuses work while the
+  server is shutting down. An export is never superseded (§3.7), so this is the
+  one way one can end without either a file or a failure, and it has to say so
+  rather than answer an empty success.
+- **Render fail** — matplotlib itself failing is either a bug or an unreadable
+  font/logo file. There is nothing more useful to say and nothing for the user
+  to fix.
+
 ### Notices
 
 | Situation | Message |
