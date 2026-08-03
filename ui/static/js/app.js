@@ -210,6 +210,9 @@ export async function pushSettings() {
 // "exported" banner, a resurrected partial-data notice, and a re-render storm
 // if the connection flaps. Nothing below is allowed to depend on being told
 // once.
+// One entry per job the tab has seen finish, kept for its lifetime. Bounded by
+// how many times a person clicks Load or Export, so it never needs pruning
+// here; it would if a session ever outlived the tab.
 const handledTerminals = new Set();
 
 function terminalKey(name, payload) {
@@ -356,7 +359,6 @@ async function boot() {
   // while the bootstrap request is in flight is the one thing every user sees.
   wireTopBar();
   wireDrawer();
-  watchJobStarts();
   store.subscribe(updateContextLine);
 
   let bootstrap;
