@@ -20,9 +20,8 @@ from layout import LOGO_POSITIONS, LogoSpec
 from osm_fetch import get_coordinates
 from presets import DEFAULT_DPI, MAX_PIXELS_PER_SIDE, PRESETS, resolve_size
 from render import create_poster
-from themes import ThemeError, get_available_themes, load_theme
+from themes import THEMES_DIR, ThemeError, get_available_themes, load_theme
 
-THEMES_DIR = "themes"
 POSTERS_DIR = "posters"
 
 FILE_ENCODING = "utf-8"
@@ -295,6 +294,28 @@ Examples:
         default="bottom",
         help="Text block position (none = wallpaper mode)",
     )
+    parser.add_argument(
+        "--no-fade",
+        dest="fade_enabled",
+        action="store_false",
+        help="Draw no edge gradients (wallpaper mode never has them anyway)",
+    )
+    parser.add_argument(
+        "--fade-height",
+        dest="fade_height",
+        type=float,
+        default=100.0,
+        metavar="PCT",
+        help="Fade height as a percentage of standard, 25-200 (default: 100)",
+    )
+    parser.add_argument(
+        "--fade-opacity",
+        dest="fade_opacity",
+        type=float,
+        default=100.0,
+        metavar="PCT",
+        help="Fade strength as a percentage, 0-100 (default: 100)",
+    )
 
     args = parser.parse_args()
 
@@ -372,6 +393,17 @@ Examples:
             opacity=args.logo_opacity,
         )
 
+    # Percentages on the command line, fractions in the pipeline: --fade-height
+    # is a multiplier on layout._GRADIENT_EXTENT_IN and --fade-opacity a scale
+    # on the ramp's alpha. Checked even without --no-fade, because both are
+    # ignored by it rather than implied by it.
+    if not 25.0 <= args.fade_height <= 200.0:
+        print("Error: --fade-height must be between 25 and 200.")
+        sys.exit(1)
+    if not 0.0 <= args.fade_opacity <= 100.0:
+        print("Error: --fade-opacity must be between 0 and 100.")
+        sys.exit(1)
+
     preview = args.preview
     if preview and args.format != "png":
         print("⚠ --preview only applies to PNG output; ignoring.")
@@ -441,6 +473,9 @@ Examples:
                 display_city=args.display_city,
                 display_country=args.display_country,
                 fonts=custom_fonts or FONTS,
+                fade_enabled=args.fade_enabled,
+                fade_height=args.fade_height / 100.0,
+                fade_opacity=args.fade_opacity / 100.0,
             )
 
         print("\n" + "=" * 50)

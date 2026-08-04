@@ -33,8 +33,25 @@ def test_help_lists_new_flags():
     result = run_cli("--help")
     for flag in ("--preset", "--pixels", "--dpi", "--orientation", "--network-type",
                  "--preview", "--logo", "--logo-position", "--logo-size",
-                 "--logo-opacity", "--text-position"):
+                 "--logo-opacity", "--text-position", "--no-fade", "--fade-height",
+                 "--fade-opacity"):
         assert flag in result.stdout
+
+
+@pytest.mark.parametrize("flag,bad", [
+    ("--fade-height", "24"),
+    ("--fade-height", "201"),
+    ("--fade-height", "-10"),
+    ("--fade-opacity", "-1"),
+    ("--fade-opacity", "101"),
+])
+def test_bad_fade_percentages_fail_fast(flag, bad):
+    # Validated without --no-fade and without a logo: both are percentages of
+    # their own, checked on every run rather than only when something enables them.
+    result = run_cli("-c", "Paris", "-C", "France", flag, bad)
+    assert result.returncode == 1
+    assert flag in result.stdout + result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
 
 
 def test_unknown_preset_fails_fast():

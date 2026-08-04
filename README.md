@@ -81,6 +81,9 @@ python create_map_poster.py --city <city> --country <country> [options]
 | **OPTIONAL:** `--network-type` | | OSM network to fetch: `all`, `drive`, `bike`, `walk` (drive is much faster for large cities) | all |
 | **OPTIONAL:** `--preview` | | Fast low-resolution draft at 96 DPI, PNG only | |
 | **OPTIONAL:** `--text-position` | | Text block position: `bottom`, `top`, `none` | bottom |
+| **OPTIONAL:** `--no-fade` | | Draw no edge gradients | fade on |
+| **OPTIONAL:** `--fade-height` | | Fade height as a percentage of standard, 25-200 | 100 |
+| **OPTIONAL:** `--fade-opacity` | | Fade strength as a percentage, 0-100 | 100 |
 | **OPTIONAL:** `--width` | `-W` | Image width in inches (ignored when `--preset`/`--pixels` is given) | 12 (max: 20) |
 | **OPTIONAL:** `--height` | `-H` | Image height in inches (ignored when `--preset`/`--pixels` is given) | 16 (max: 20) |
 | **OPTIONAL:** `--preset` | `-p` | Named output size — see [Output Size & Resolution](#output-size--resolution) | |
@@ -196,6 +199,29 @@ credit is required.
 ```bash
 # 4K wallpaper, no typography
 python create_map_poster.py -c "Oslo" -C "Norway" --preset 4k --text-position none -t nordic_light
+```
+
+### Edge Fade
+
+The gradients that fade the map into the theme's `gradient_color` at the top and bottom edges
+are what keep the title readable over a dense city — and what smudges a sparse coastal one.
+Three flags control them:
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--no-fade` | Draw no gradients at all. The text block still prints — that is the difference between this and `--text-position none` | fade on |
+| `--fade-height` | Percentage of the standard extent (4 in at the 12 in reference side), 25-200 | 100 |
+| `--fade-opacity` | Percentage of full strength, 0-100. The ramp stays linear; only its maximum alpha scales | 100 |
+
+The defaults are the fade every previous version drew, so leaving all three alone renders
+exactly the poster it always did. In wallpaper mode there is no fade whatever they are set to.
+
+```bash
+# A tall, gentle scrim for a busy city
+python create_map_poster.py -c "Tokyo" -C "Japan" --fade-height 150 --fade-opacity 70
+
+# Nothing over the map at all, but keep the title
+python create_map_poster.py -c "Reykjavik" -C "Iceland" --no-fade
 ```
 
 ### Usage Examples
@@ -354,6 +380,37 @@ and delete next to full-resolution posters:
 {city}_{theme}_{YYYYMMDD_HHMMSS}_preview.png
 ```
 
+## Studio (local web UI)
+
+```bash
+uv run maptoposter-ui           # opens http://127.0.0.1:8765
+```
+
+A local, single-user interface over the same pipeline. It binds localhost only, writes to
+the same `posters/` folder, and shares the same `cache/`.
+
+- **One box owns the slow part.** Every input that invalidates the OpenStreetMap download
+  lives in the Map data card with `Load city` at its foot. Everything outside it — size,
+  theme, text, logo, edge fade — is instant and never touches the network.
+- **The Area slider stops at 30 km; the number beside it goes to 100.** The slider keeps the
+  range its ticks are calibrated for; type a bigger number if you know the one you want. Past
+  30 km the slider pins at its top, the readout shows the real value, and an advisory warns
+  that the download takes minutes and may be refused.
+- **Themes and sizes work before you load anything.** The empty state renders a real
+  poster: real typography, real theme colours, real aspect ratio, no invented roads.
+- **26 paint chips, not 26 renders.** Swatches are drawn from the theme JSON, so switching
+  themes is a sub-second re-render rather than a fetch.
+- **Drag the logo on the preview**, or use the six-cell anchor picker — same state, either
+  direction, and the keyboard reaches all six.
+- **Exports render fresh at full size.** The preview is a 96 DPI proxy and is never
+  upscaled.
+
+Not built, on purpose: an interactive map picker, a theme editor, batch export, accounts,
+phone layouts, and fifteen other things — see
+`docs/superpowers/specs/2026-08-02-studio-ui-ux-spec.md` §8.
+
+The UI is fork-only: the upstream contributor guide asks for no web or desktop interfaces.
+
 ## Adding Custom Themes
 
 Create a JSON file in `themes/` directory:
@@ -394,6 +451,17 @@ map_poster/
 ├── layout.py               # Text-block metrics, title fitting, logo placement
 ├── render.py               # Poster rendering: layers, typography, saving
 ├── font_management.py      # Font loading and Google Fonts integration
+├── ui/                     # maptoposter Studio (local web UI)
+│   ├── server.py           # FastAPI routes
+│   ├── session.py          # the one in-memory session: settings, fetched data, logo, jobs
+│   ├── settings.py         # validation, staleness (needs_fetch), the 16:9 over-fetch radius
+│   ├── catalog.py          # /api/bootstrap: themes, presets, fonts, recents, cache size
+│   ├── renderqueue.py      # one render thread, newest-wins for previews
+│   ├── events.py           # SSE bus
+│   ├── logo.py             # upload validation
+│   ├── export.py           # full-resolution write, download confinement, cache clearing
+│   ├── copy.py             # every user-facing string, verbatim from the UX spec
+│   └── static/             # index.html, style.css, js/ (vanilla ES modules, no build step)
 ├── themes/                 # Theme JSON files
 ├── fonts/                  # Font files
 │   ├── Roboto-*.ttf        # Default Roboto fonts
@@ -422,7 +490,7 @@ Quick reference for contributors who want to extend or modify the script.
 The suite is offline — it never touches Nominatim or Overpass — so it is safe to run anywhere:
 
 ```bash
-uv run pytest tests/ -q      # 98 tests
+uv run pytest tests/ -q      # 572 tests
 uv run flake8 .
 ```
 
@@ -443,6 +511,11 @@ to the package instead of the module and every theme lookup breaks.
 **Gotcha:** importing `render` sets the matplotlib backend to `Agg` process-wide. Rendering is
 headless by design, and `fit_title_size()` needs `fig.canvas.get_renderer()` to measure text. If
 you embed these modules in something that draws to a GUI backend, mind the import order.
+
+**Gotcha:** the Studio fetches at the widest supported aspect (16:9) and crops locally,
+so its cache keys differ from the CLI's for the same `--distance`. That is deliberate: it
+is what makes changing the poster size free. Expect one refetch the first time you load a
+city in the UI that you had previously rendered from the CLI.
 
 ### Architecture Overview
 
@@ -499,7 +572,7 @@ you embed these modules in something that draws to a GUI backend, mind the impor
 ```text
 z=12   Logo overlay (its own inset axes)
 z=11   Text labels (city, country, coords, attribution)
-z=10   Gradient fades (skipped entirely for --text-position none)
+z=10   Gradient fades (skipped for --text-position none or --no-fade)
 z=2    Roads (matplotlib default, via ox.plot_graph)
 z=0.8  Parks (green polygons)
 z=0.5  Water (blue polygons)
@@ -572,6 +645,9 @@ y=0.02  Attribution (bottom-right, always drawn)
 
 With `--text-position top` the same stack is mirrored to the top edge, title topmost. With
 `--text-position none` the layout is `None` and no text block (and no gradient) is drawn.
+`--fade-height` scales the 4 in gradient extent before `gradient_frac` is computed; nothing in
+the text block moves with it, because the four y positions are absolute inch metrics and
+`gradient_frac` has exactly one consumer — `create_gradient_fade`'s `extent_frac`.
 
 ### Useful OSMnx Patterns
 

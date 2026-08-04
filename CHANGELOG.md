@@ -7,7 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - Community Contributions
 
+### Fixed
+- **Road widths now scale with poster size** - line widths are matplotlib points
+  (physical units), so a 9000×12000 px poster drew the same ~3.2 px stroke as a
+  3600×4800 one and the street network visually vanished; small sizes turned to mud.
+  Measured 0.4×–3.33× intended weight across the preset table. The 12×16 in default is
+  unchanged (scale 1.0); `--dpi` was never affected
+- **OSM cache radius is rounded to whole metres** - `--pixels 3000x4000` computed
+  `666.6666666666667` where the cached 12×16 entry held `666.6666666666666`, refetching
+  identical data for an identical aspect ratio. Existing cache entries with float keys
+  become unreachable and refetch once
+- **Greenery coverage** - `PARK_TAGS` covered 2 of ~20 real OSM greenery tags. Measured
+  on Venice (2 km): 433 greenery polygons exist, 187 were captured, and 15 of the 17
+  green polygons in the rendered frame were dropped. Now covers gardens, forest, wood,
+  cemeteries, nature reserves, meadows, allotments, orchards, vineyards, scrub, heath and
+  grassland. `natural=wetland` is deliberately excluded — it renders above water on
+  unclipped relations and would flood estuary posters green
+- **Feature cache key includes tag values** - the key hashed only tag *keys*, so the
+  bay/strait water change in `6bf8bf3` never reached anyone with a warm cache, and the
+  greenery expansion above would have been a silent no-op. All `parks_*` and `water_*`
+  pickles refetch once; `graph_*` keys are unaffected
+- **Parks are visible in every theme** - 18 of 26 themes painted parks within CIE76
+  ΔE 12 of their background (default `terracotta` at 5.99). Only the `parks` colour
+  changed in each, holding the theme's hue family; the suite now enforces ΔE ≥ 15
+- **Z-order bug** - Roads now render above parks and water features (fixes [#39](https://github.com/originalankur/maptoposter/issues/39), relates to [PR #42](https://github.com/originalankur/maptoposter/pull/42))
+  - Water layer: `zorder=1` → `zorder=0.5`
+  - Parks layer: `zorder=2` → `zorder=0.8`
+  - Roads remain at `zorder=2` (matplotlib default), ensuring proper layering
+- **Text scaling for landscape orientations** - Font size now scales based on `min(height, width)` instead of just width (fixes [#112](https://github.com/originalankur/maptoposter/issues/112))
+- **Corrupt cache entries** degrade to a cache miss and refetch instead of aborting the run
+- **Malformed theme JSON** reports a friendly error and exits, instead of a traceback
+
 ### Added
+- **maptoposter Studio** - a local web UI (`maptoposter-ui`) with a live preview, every
+  CLI capability surfaced, drag-and-snap logo placement over six real anchors, 26 paint-chip
+  theme swatches derived from the theme JSON, and a placeholder poster that lets you choose
+  a theme and a size before any city is downloaded. FastAPI + vanilla ES modules, no build
+  step, binds 127.0.0.1 only
+- **Studio accepts areas past the 30 km slider** - the Area slider keeps its calibrated
+  1-30 km range, but the number input beside it now takes up to 100,000 m and validation
+  clamps there instead of silently snapping back to 30,000. Past 30 km the slider pins at
+  its maximum while the number and the readout carry the real value, and an advisory says
+  the download will take minutes and may be refused. The over-fetch cap
+  (`ui.settings.FETCH_RADIUS_MAX_M`, now 44,445 m) is computed from that ceiling rather than
+  typed, so the fetch always covers what the render crops to. The CLI's `--distance` never
+  had a cap and is unchanged
+- **Edge fade is adjustable** - the gradient scrims were fixed for the life of the CLI:
+  always on, always a 4 in extent, always full alpha. They are the difference between a
+  legible title and a title lying across a motorway junction — and on a sparse coastal
+  poster, a smudge. Now `--no-fade`, `--fade-height PCT` (25–200, default 100) and
+  `--fade-opacity PCT` (0–100, default 100), with the same three controls in Studio's Text
+  group. The defaults render the previous poster exactly; wallpaper mode
+  (`--text-position none`) still has no fade at all, whatever the three are set to
+- **Render pipeline split** - `render_poster_figure(data, options)` and
+  `save_figure(fig, target, …)`; `create_poster` is an unchanged wrapper over them
+- **Progress callbacks** - `progress.emit` plus optional `progress=` on `get_coordinates`,
+  `fetch_graph`, `fetch_features` and `fetch_all`, reporting real stages and classifying
+  failures as offline / throttled / generic. Default `None`, so the CLI is unchanged
+- **`themes.delta_e`** - CIE76 perceptual distance, the metric `contrast_ratio` cannot give
 - **Output size presets** - `--preset`/`-p` with 12 named sizes (`mobile`, `hd`, `4k`,
   `4k-portrait`, `square`, `instagram-post`, `instagram-story`, `a4`, `a3`, `a2`, `18x24`,
   `24x36`), rendered at exact pixel dimensions
@@ -48,16 +105,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Still requires `--city` and `--country` for display name
   - Useful for precise location control
 
-### Fixed
-- **Z-order bug** - Roads now render above parks and water features (fixes [#39](https://github.com/originalankur/maptoposter/issues/39), relates to [PR #42](https://github.com/originalankur/maptoposter/pull/42))
-  - Water layer: `zorder=1` → `zorder=0.5`
-  - Parks layer: `zorder=2` → `zorder=0.8`
-  - Roads remain at `zorder=2` (matplotlib default), ensuring proper layering
-- **Text scaling for landscape orientations** - Font size now scales based on `min(height, width)` instead of just width (fixes [#112](https://github.com/originalankur/maptoposter/issues/112))
-- **Corrupt cache entries** degrade to a cache miss and refetch instead of aborting the run
-- **Malformed theme JSON** reports a friendly error and exits, instead of a traceback
-
 ### Changed
+- **Default poster output changes on purpose** - two of the fixes above are visible on
+  posters you have already made. The greenery expansion draws parks, gardens, cemeteries
+  and scrub that were previously dropped, and the per-theme `parks` colour makes them
+  distinguishable from the background. Same city, same command, more green, and it is
+  meant to be there. README screenshots predate both and may need regenerating
 - **Coordinate format** - coordinates are now unsigned with a hemisphere letter:
   `40.7128° N / 74.0060° W` (previously `-74.0060° W`)
 - **Attribution typography** - the attribution scales with poster size and follows

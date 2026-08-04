@@ -1,0 +1,968 @@
+/* maptoposter Studio -- a quiet gallery.
+   The UI frames posters that are variously pure black, fluorescent orange and
+   80s airbrush violet, so it has no personality of its own: warm neutral, one
+   shadow, two chromatic colours total, mono for every number. */
+
+:root {
+  color-scheme: light dark;
+
+  /* §6.1 palette, light (default). Warm-tinted greys, so cool posters read as
+     deliberately cool rather than as the UI's own tint. */
+  --stage: #F4F3F1;
+  --surface: #FFFFFF;
+  --surface-sunken: #FAF9F7;
+  --line: #E4E2DE;
+  --line-strong: #CBC8C2;
+  --text: #1B1A18;
+  --text-muted: #6B6862;
+  --text-faint: #767068;
+  --accent: #2B2A27;
+  --accent-ink: #FFFFFF;
+  --focus: #3C6DF0;
+  --danger: #A4361F;
+  --poster-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 12px 32px rgba(0, 0, 0, .10);
+  --poster-edge: rgba(27, 26, 24, .08);
+
+  /* §6.2 type */
+  --font-sans: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", Inter,
+               system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --size-group-label: 11px;
+  --size-field-label: 12px;
+  --size-body: 13px;
+  --size-help: 12px;
+  --size-card-title: 13px;
+  --size-headline: 20px;
+  --size-number: 12px;
+  --weight-group-label: 600;
+  --weight-field-label: 500;
+  --weight-card-title: 500;
+  --weight-headline: 450;
+  --tracking-group-label: .08em;
+  --leading-help: 1.45;
+
+  /* §6.3 spacing (base unit 4), shape, structure */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --panel-pad-x: 20px;
+  --panel-pad-top: 20px;
+  --group-gap: 24px;
+  --group-label-gap: 20px;
+  --control-height: 32px;
+  --button-height: 34px;
+  --button-primary-height: 38px;
+  --gutter-size-card: 8px;
+  --gutter-swatch: 6px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-swatch: 2px;
+  --panel-width: 380px;
+  --topbar-height: 52px;
+  --exportbar-height: 68px;
+  --stage-inset: 48px;
+  --swatch-size: 52px;
+  --size-card-width: 112px;
+  /* The caption under the poster is inside the stage inset, so the poster's own
+     ceiling has to leave room for it: one 12px line at 1.45 plus the 12px gap.
+     The stage never scrolls, so this is the difference between fitting and a
+     poster cropped by the export bar. */
+  --caption-block: 32px;
+
+  /* §6.4 motion. Nothing bounces, nothing overshoots, nothing scales from 0.9. */
+  --motion-control: 120ms ease-out;
+  --motion-disclosure: 180ms cubic-bezier(.2, 0, .2, 1);
+  --motion-crossfade: 160ms linear;
+  --motion-snap: 120ms ease-out;
+  --motion-banner: 160ms ease-out;
+  --motion-sweep: 1.2s;
+}
+
+/* Dark: follows the system unless the toggle has said otherwise. The toggle is
+   not a vanity feature -- a Noir poster is invisible on a white stage and a
+   Nordic Light poster is invisible on a black one, so it doubles as matting. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --stage: #141312;
+    --surface: #1C1B19;
+    --surface-sunken: #171614;
+    --line: #2C2A27;
+    --line-strong: #403D39;
+    --text: #F2F0EC;
+    --text-muted: #A19D96;
+    --text-faint: #8A857E;
+    --accent: #F2F0EC;
+    --accent-ink: #1C1B19;
+    --focus: #6C97FF;
+    --danger: #E2836C;
+    --poster-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 16px 40px rgba(0, 0, 0, .45);
+    --poster-edge: rgba(242, 240, 236, .08);
+  }
+}
+
+:root[data-theme="dark"] {
+  --stage: #141312;
+  --surface: #1C1B19;
+  --surface-sunken: #171614;
+  --line: #2C2A27;
+  --line-strong: #403D39;
+  --text: #F2F0EC;
+  --text-muted: #A19D96;
+  --text-faint: #8A857E;
+  --accent: #F2F0EC;
+  --accent-ink: #1C1B19;
+  --focus: #6C97FF;
+  --danger: #E2836C;
+  --poster-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 16px 40px rgba(0, 0, 0, .45);
+  --poster-edge: rgba(242, 240, 236, .08);
+}
+
+/* The toggle overrides the system, so the scrollbars, the caret and the native
+   form controls have to be told too -- otherwise forcing light on a dark system
+   leaves a dark select sitting on a white panel. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-control: 0ms;
+    --motion-disclosure: 0ms;
+    --motion-crossfade: 0ms;
+    --motion-snap: 0ms;
+    --motion-banner: 0ms;
+  }
+}
+
+* { box-sizing: border-box; }
+
+/* Half the shell's regions are `hidden` until something happens to them, and
+   every one of them is also given a display by an id rule, which outranks the
+   UA's [hidden] rule. Without this, unhiding is the only thing that works. */
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font: 400 var(--size-body)/1.4 var(--font-sans);
+  color: var(--text);
+  background: var(--surface);
+  height: 100vh;
+  overflow: hidden;
+}
+
+p { margin: 0; }
+
+/* §1.1 regions: fixed top bar, fixed export bar, one scrolling panel, a stage
+   that never scrolls -- a poster you have to scroll is not a preview. */
+#app {
+  display: grid;
+  grid-template-columns: var(--panel-width) minmax(640px, 1fr);
+  grid-template-rows: var(--topbar-height) 1fr var(--exportbar-height);
+  grid-template-areas: "topbar topbar" "panel stage" "exportbar exportbar";
+  height: 100vh;
+}
+
+#topbar {
+  grid-area: topbar;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+#topbar .spacer { flex: 1; }
+
+#context-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Square icon buttons, still at the 32px minimum target size of §7. */
+#theme-toggle, #help-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--button-height);
+  padding: 0;
+}
+
+#panel {
+  grid-area: panel;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--panel-pad-top) var(--panel-pad-x) var(--space-8);
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+#stage {
+  grid-area: stage;
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: var(--stage-inset);
+  overflow: hidden;
+  background: var(--stage);
+}
+
+#stage-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+}
+
+#exportbar {
+  grid-area: exportbar;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* The poster is the only object in the room; everything else is architecture. */
+#poster-frame {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: var(--poster-shadow);
+}
+
+/* Before the first render there is no poster, and a zero-sized box still casts
+   the one shadow in the app -- a smudge in the middle of an empty stage. */
+#poster-frame[data-ready="false"] { display: none; }
+
+#poster-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--poster-edge);
+  pointer-events: none;
+}
+
+#poster-a, #poster-b {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - var(--topbar-height) - var(--exportbar-height)
+                   - (2 * var(--stage-inset)) - var(--caption-block));
+  transition: opacity var(--motion-crossfade);
+}
+
+/* Two stacked images, and the frame is sized by whichever one is in front: the
+   incoming poster takes the class off before the fade, so a poster that changed
+   shape is never shown stretched into the outgoing one's frame. */
+.poster-back {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.poster-hidden { opacity: 0; }
+
+/* §3.3: a 2px indeterminate line on the stage's top edge. No spinner, no
+   dimming -- dimming a poster while judging its colours is counterproductive. */
+#progress-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--motion-control);
+}
+
+#progress-line[data-active="true"] { opacity: 1; }
+
+#progress-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: var(--accent);
+  animation: sweep var(--motion-sweep) linear infinite;
+}
+
+@keyframes sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(350%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #progress-line::after { animation: none; width: 100%; }
+}
+
+/* The stage's other occupants. Absolute, so none of them shoves the poster off
+   centre when it appears; Tasks 14-17 fill in their contents. */
+#stale-banner, #partial-notice {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - (2 * var(--stage-inset)));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+#stale-banner { top: var(--space-4); }
+#partial-notice { bottom: var(--space-4); }
+
+#stage-progress, #stage-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--stage-inset);
+  background: var(--stage);
+  z-index: 10;
+}
+
+/* Type roles, straight off the §6.2 table. */
+.group-label {
+  font-size: var(--size-group-label);
+  font-weight: var(--weight-group-label);
+  letter-spacing: var(--tracking-group-label);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.field-label {
+  font-size: var(--size-field-label);
+  font-weight: var(--weight-field-label);
+  color: var(--text-muted);
+}
+
+.help {
+  font-size: var(--size-help);
+  line-height: var(--leading-help);
+  color: var(--text-muted);
+}
+
+/* Every dimension, coordinate, percentage, file size and elapsed time. */
+.num {
+  font-family: var(--font-mono);
+  font-size: var(--size-number);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.headline {
+  font-size: var(--size-headline);
+  font-weight: var(--weight-headline);
+  color: var(--text);
+}
+
+input[type="text"], input[type="number"], select {
+  height: var(--control-height);
+  width: 100%;
+  padding: 0 var(--space-2);
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  /* Border only: §6.3 allows one shadow in this app and the poster has it, so
+     there is never a box-shadow here to transition. */
+  transition: border-color var(--motion-control);
+}
+
+/* §4.7: "the field turns error". Every panel already marks the input, so the
+   rule is stated once here rather than per group. */
+input[aria-invalid="true"] { border-color: var(--danger); }
+
+button {
+  height: var(--button-height);
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background var(--motion-control), border-color var(--motion-control);
+}
+
+button.primary {
+  height: var(--button-primary-height);
+  width: 100%;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* §7: 2px focus ring at 2px offset, never removed. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.error-text {
+  font-size: var(--size-help);
+  color: var(--danger);
+  border-left: 2px solid var(--danger);
+  padding-left: var(--space-2);
+}
+
+.group { margin-top: var(--group-gap); border-top: 1px solid var(--line);
+         padding-top: var(--group-gap); }
+.group > .group-label { display: block; margin-bottom: var(--group-label-gap); }
+
+/* §2.1 -- the box that costs twenty seconds. A hairline and 8 px of radius is
+   the whole treatment: everything inside it goes back to OpenStreetMap, and
+   §6.3 allows exactly one shadow in this app, which the poster already has. */
+.card {
+  padding: var(--space-4);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  transition: border-color var(--motion-control);
+}
+
+/* §3.6, the second of three coordinated staleness signals. */
+.card[data-dirty="true"] { border-color: var(--accent); }
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-4);
+}
+
+.dirty-dot { font-size: 10px; color: var(--accent); }
+
+/* §6.3 rhythm: 4 px from a label to its input, 12 px from an input to the next
+   label, 16 px above the primary button, 8 px from it to its helper text. */
+.card .field-label { display: block; margin-bottom: var(--space-1); }
+#city, #country, #latitude, #longitude { margin-bottom: var(--space-3); }
+.error-text { display: block; margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
+
+/* §2.1: coordinates are set, so these two no longer decide where the map is --
+   only what is printed on it. Muted rather than disabled: they are still the
+   fields you type the poster's title into. */
+#city[data-demoted="true"], #country[data-demoted="true"] {
+  color: var(--text-muted);
+  border-style: dashed;
+}
+
+#label-only-note { margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
+
+/* §3.1 suggestion and recent chips. Below the card, because they fill it. */
+.chips { margin-top: var(--space-4); }
+.chips > .field-label { display: block; margin-bottom: var(--space-2); }
+.chip-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.chip {
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  font-size: var(--size-help);
+  color: var(--text-muted);
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+
+.chip:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); }
+
+/* §3.1: the stage is never empty -- the placeholder poster is a real render of
+   the chosen theme and size -- so this says what is missing, not that nothing
+   is there. */
+.stage-empty { display: grid; gap: var(--space-2); justify-items: center;
+               max-width: 46ch; text-align: center; }
+
+/* The poster sizes itself against everything else in the stage inset, so while
+   the empty state is up it has to give that block its room back. */
+#stage-inner[data-empty="true"] { --caption-block: 120px; }
+
+.slider-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: var(--space-4);
+  margin-bottom: var(--space-1);
+}
+
+/* accent-color leaves the platform's own slider in place -- its track and thumb
+   already clear §7's 3:1 -- and only recolours it. A hand-built track would be
+   four vendor pseudo-elements and a worse thumb. */
+#distance { width: 100%; margin: 0; accent-color: var(--accent); }
+
+/* Firefox and Safari draw no labels for a datalist, so §1.2's tick row is drawn
+   here, each label placed at its own value rather than spread evenly. */
+.ticks { position: relative; height: 16px; margin-top: var(--space-1); }
+.ticks > span {
+  position: absolute;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--size-number);
+  color: var(--text-faint);
+}
+
+#distance-number { margin-top: var(--space-2); }
+#distance-caption { margin-top: var(--space-2); }
+/* §2.1's advisory for a distance typed past the slider. A help row rather than
+   a notice card: it has nothing to offer, only something to say. */
+#huge-area-advisory { margin-top: var(--space-2); }
+#huge-area-advisory > strong { color: var(--text); }
+
+/* Three of these: roads, size units, title block. One rule, because a segmented
+   control that looks different in one group reads as a different control. */
+.segmented { display: flex; gap: var(--space-2); }
+.segmented > button { flex: 1; height: var(--control-height); }
+.segmented > button[aria-checked="true"] {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+#network-type { margin-top: var(--space-2); }
+
+.notice {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-size: var(--size-help);
+  line-height: var(--leading-help);
+  color: var(--text-muted);
+}
+
+.notice button { margin: var(--space-2) var(--space-2) 0 0; }
+#dismiss-nudge { width: var(--button-height); }
+
+#load-button { margin-top: var(--space-4); }
+#load-help, #load-reason { margin-top: var(--space-2); }
+
+/* §5's disclosures read "+ Set coordinates manually". ::marker is the modern
+   way and Safari still answers to neither it nor list-style on a summary, so
+   the glyph is drawn as content and every marker the UA might add is removed. */
+details > summary {
+  margin-top: var(--space-3);
+  font-size: var(--size-help);
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+details > summary::-webkit-details-marker { display: none; }
+details > summary::marker { content: ""; }
+details > summary::before { content: "+ "; }
+details[open] > summary::before { content: "− "; }
+details[open] > summary { margin-bottom: var(--space-2); }
+details .help { margin-top: var(--space-2); }
+
+/* §3.2: the list and the §4.3 messages stand where the poster was -- centred on
+   the stage, with their own rows left-aligned and a measure that stays readable. */
+.stage-block {
+  display: grid;
+  justify-self: center;
+  justify-items: start;
+  gap: var(--space-3);
+  max-width: 52ch;
+}
+
+/* §3.2 the progress list. One row per real pipeline stage, greyed while a row
+   is waiting for one of the two Overpass slots. */
+.stage-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage-list li[data-state="pending"], .stage-list li[data-state="waiting"] {
+  color: var(--text-faint);
+}
+
+.stage-list li[data-state="failed"] { color: var(--danger); }
+
+.bar { width: 240px; max-width: 100%; height: 2px; background: var(--line-strong); }
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--motion-control);
+}
+
+#stage-progress button, #stage-message button { margin-top: var(--space-2); }
+/* Both stage notices are one flex row: a two-word button broken across two
+   lines reads as two controls. */
+#stale-banner button, #partial-notice button { white-space: nowrap; }
+#stage-message > p, #stage-message pre { max-width: 46ch; }
+#stage-message pre {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+/* §6.4: notices enter with a 160 ms fade and a 4 px rise, and nothing else.
+   --motion-banner carries its own easing, exactly like --motion-sweep, so a
+   second timing function here would make the whole shorthand invalid and the
+   animation would be dropped without a word. */
+#stale-banner, #partial-notice { animation: rise var(--motion-banner); }
+
+@keyframes rise {
+  from { opacity: 0; transform: translate(-50%, 4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* §2.2 -- size as shapes. A proportion glyph says "tall" or "wide" without your
+   knowing either number; the mono line under the grid says the numbers once. */
+.group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--group-label-gap);
+}
+
+#orientation-swap { width: var(--button-height); padding: 0; }
+#swap-reason, #size-dpi-reason { margin-bottom: var(--space-2); }
+
+.band-label { margin: var(--space-3) 0 var(--space-2); }
+.band-label:first-of-type { margin-top: 0; }
+
+.size-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gutter-size-card);
+}
+
+/* §1.3: the screen band is four across until the panel narrows. */
+.size-cards[data-band="screen"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.size-card {
+  display: grid;
+  place-items: center;
+  gap: var(--space-1);
+  height: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-card);
+  font-size: var(--size-card-title);
+  font-weight: var(--weight-card-title);
+  text-align: center;
+}
+
+.size-card[aria-pressed="true"] { border-color: var(--accent); }
+.size-card .glyph { display: block; border: 1px solid var(--line-strong); }
+.size-card[aria-pressed="true"] .glyph { border-color: var(--accent); }
+
+/* §2.2: the dimensions are there when you reach for them and quiet when you
+   are not -- twelve cards each shouting two numbers is a spreadsheet. */
+.size-card .card-dims {
+  opacity: 0;
+  font-size: 11px;
+  white-space: nowrap;
+  transition: opacity var(--motion-control);
+}
+
+.size-card:hover .card-dims,
+.size-card:focus-visible .card-dims,
+.size-card[aria-pressed="true"] .card-dims { opacity: 1; }
+
+#custom-size { margin-top: var(--space-3); }
+#custom-size .field-label { display: block; margin: var(--space-3) 0 var(--space-1); }
+.dim-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.dim-row .times { color: var(--text-faint); }
+#size-errors { margin-top: var(--space-3); }
+#resolved-dims { display: block; margin-top: var(--space-3); }
+#approx-note { margin-top: var(--space-1); }
+
+/* §2.3 -- paint chips. 2 px of radius and no border: they are chips, not
+   buttons, and the shape is what carries the metaphor. */
+#theme-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--gutter-swatch);
+}
+
+.swatch {
+  position: relative;
+  width: 100%;
+  max-width: var(--swatch-size);
+  height: auto;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-swatch);
+  overflow: hidden;
+}
+
+.swatch svg { display: block; width: 100%; height: 100%; }
+
+.swatch-check {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  font-size: var(--size-body);
+}
+
+.swatch[aria-checked="true"] .swatch-check { display: grid; }
+
+/* §7: on a swatch that may be #000000 or #FFFFFF a single ring can vanish, so
+   it is doubled -- a 2 px surface ring inside the chip and the focus ring
+   outside it. Drawn as a border on an overlay rather than a box-shadow: §6.3
+   allows exactly one shadow in this app, and the poster has it. */
+.swatch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: border-color var(--motion-control);
+}
+
+.swatch[aria-checked="true"]::after { border-color: var(--accent); }
+.swatch:focus-visible::after { border-color: var(--surface); }
+/* Both of the above are one class plus one qualifier, so the later one wins on
+   a swatch that is selected *and* focused -- and the ring that would be lost is
+   the one saying which theme is in force. Named explicitly rather than fixed by
+   ordering: the accent ring separates the chip from the outline just as well as
+   the surface ring does, so focus stays visible either way. */
+.swatch[aria-checked="true"]:focus-visible::after { border-color: var(--accent); }
+
+#theme-caption { margin-top: var(--space-3); }
+#theme-caption strong { display: block; color: var(--text); }
+#theme-errors { margin-top: var(--space-2); color: var(--text-faint); }
+
+/* §2.4 -- text. Three rows and a disclosure. */
+#group-text > .field-label { display: block; margin-bottom: var(--space-1); }
+#group-text > label.field-label { margin-top: var(--space-3); }
+#wallpaper-hint, #font-custom, #font-state { margin-top: var(--space-2); }
+
+/* §2.4's edge fade: a checkbox row, then two slider pairs that go quiet rather
+   than disappearing while it is off. The whole block is hidden in wallpaper
+   mode by panel-text.js -- there is no fade there to control. */
+.toggle-row { display: flex; align-items: center; gap: var(--space-2);
+              margin-top: var(--space-4); }
+.toggle-row > input[type="checkbox"] { width: auto; height: auto; margin: 0;
+                                       accent-color: var(--accent); }
+#fade-help { margin-top: var(--space-1); }
+#fade-height, #fade-opacity { width: 100%; margin: 0; accent-color: var(--accent); }
+#fade-height-number, #fade-opacity-number { margin-top: var(--space-2); }
+#fade-reason { margin-top: var(--space-2); }
+/* A disabled slider still tracks the pointer in some engines; the pair reads as
+   inert only if it looks it. */
+#fade-controls input:disabled { opacity: .5; }
+
+#disclosure-labels > :not(summary) { padding-left: var(--space-3); }
+#disclosure-labels .field-label { display: block; margin: var(--space-3) 0 var(--space-1); }
+#disclosure-labels[data-disabled] > summary { color: var(--text-faint); }
+
+/* §2.5 -- logo. A dashed zone and nothing else until there is a logo; the four
+   controls below it are revealed by panel-logo.js when one lands. */
+#logo-dropzone { display: grid; place-items: center; gap: var(--space-1);
+                 padding: var(--space-6); border: 1px dashed var(--line-strong);
+                 border-radius: var(--radius-card); text-align: center; }
+/* Inline in a sentence, so it is styled as the word it is rather than as a
+   second button competing with Replace and Remove below it. */
+#logo-browse { height: auto; padding: 0; border: 0; background: none;
+               text-decoration: underline; }
+#logo-error { margin-top: var(--space-3); }
+#logo-error > button { margin: var(--space-2) var(--space-2) 0 0; }
+
+#logo-controls { margin-top: var(--space-4); }
+#logo-chip { display: flex; align-items: center; gap: var(--space-2);
+             margin-bottom: var(--space-3); }
+/* A filename is up to 120 characters and the panel is 340 px wide. */
+#logo-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
+             text-overflow: ellipsis; }
+#logo-notice { margin-bottom: var(--space-3); }
+
+/* aspect-ratio is a fallback only -- panel-logo.js overwrites it from the
+   resolved poster dimensions on every settings response. */
+/* panel-logo.js sets the width from the poster's aspect and a height cap, so the
+   schematic never grows tall enough to push the sliders under it off the fold.
+   max-width keeps a very wide poster inside the panel; centred, because a
+   drawing narrower than its column reads as a drawing, not a stray control. */
+#logo-anchors { position: relative; display: grid; aspect-ratio: 3 / 4;
+                grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr);
+                max-width: 100%; margin-inline: auto;
+                border: 1px solid var(--line); border-radius: var(--radius-control); }
+#logo-anchors [data-anchor] { width: 12px; height: 12px; border-radius: 50%;
+                              justify-self: center; align-self: center; padding: 0; }
+#logo-anchors [data-anchor="top-left"] { grid-area: 1 / 1; }
+#logo-anchors [data-anchor="top-center"] { grid-area: 1 / 2; }
+#logo-anchors [data-anchor="top-right"] { grid-area: 1 / 3; }
+#logo-anchors [data-anchor="above-title"] { grid-area: 3 / 2; }
+#logo-anchors [data-anchor="bottom-left"] { grid-area: 4 / 1; }
+#logo-anchors [data-anchor="bottom-right"] { grid-area: 4 / 3; }
+#logo-anchors [aria-checked="true"] { background: var(--accent);
+                                      border-color: var(--accent); }
+
+#logo-anchor-note { margin-top: var(--space-2); }
+#logo-anchor-note > button { margin-left: var(--space-2); }
+
+#logo-size, #logo-opacity { width: 100%; margin: 0; accent-color: var(--accent); }
+#logo-size-number, #logo-opacity-number { margin-top: var(--space-2); }
+
+/* §3.5 -- the same decision on the preview. */
+#poster-logo { position: absolute; cursor: move; touch-action: none;
+               outline: 1px solid transparent;
+               transition: outline-color var(--motion-control); }
+#poster-logo:hover { outline-color: var(--focus); }
+/* Restated rather than left to the hover rule: §7's ring is 2 px at 2 px
+   offset, and an id selector would otherwise hold it at the 1 px hover hint. */
+#poster-logo:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Placed and sized by logo-drag.js against the poster image, which is not
+   necessarily the frame. pointer-events off, so an overlay the size of the
+   whole poster never swallows a click meant for the stage. */
+#anchor-targets { position: absolute; pointer-events: none; }
+.anchor-target { fill: none; stroke: var(--focus); stroke-dasharray: 2 2;
+                 stroke-width: .6; }
+.anchor-target--on { fill: var(--focus); fill-opacity: .2; }
+
+/* §7 -- the ? popover. Three shortcuts do not earn a modal, so this is a
+   disclosure hung off the top bar: a hairline, 8 px of radius, and no shadow,
+   because §6.3 allows exactly one in this app and the poster has it. */
+#help { position: relative; }
+
+/* The ? is a <summary> rather than a <button> so that its <details> can be the
+   popover, which means the button's own shape has to be restated here. */
+#help > summary {
+  height: var(--button-height);
+  margin-top: 0;
+  font-size: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  transition: background var(--motion-control), border-color var(--motion-control);
+}
+
+/* The disclosure glyph belongs on "+ Set coordinates manually", not on a
+   control whose whole label is already a glyph. */
+#help > summary::before { content: none; }
+#help[open] > summary { margin-bottom: 0; }
+
+#help-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-2));
+  z-index: 30;
+  display: grid;
+  gap: var(--space-2);
+  width: max-content;
+  max-width: 320px;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+/* §2.6 -- the export bar. One row: what the file will be, what size it will be,
+   and the one action. Nothing in it stretches except the gap before the button,
+   so the primary action is always in the same corner. */
+#exportbar > * { flex: 0 0 auto; }
+#exportbar .spacer { flex: 1; }
+#format-select { width: auto; }
+/* button.primary is full-width in the panel, where it is the only thing in its
+   row; here it is one of six. */
+#export-button { width: auto; padding: 0 var(--space-4); }
+#export-reason, #vector-advisory { max-width: 40ch; }
+
+/* "Nothing stretches" left nothing able to give, either: a DONE row carrying a
+   long filename measured 1160 px inside a 1024 px window, and the part pushed
+   past the edge was the primary action -- the one thing the rule above exists
+   to keep in its corner. The bar is one fixed-height row by design, so it
+   cannot wrap; the filename is its only variable-width run, so the filename is
+   what truncates. */
+#export-result {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--size-help);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+#export-result > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Because the server is local the file already exists on disk, so DONE offers
+   both Show in folder and Download -- and the link is text, not a blue word
+   from 1996. */
+#export-result a { color: var(--text); }
+#export-result .error-text { border-left: 0; padding-left: 0; }
+
+/* §2.7 -- Advanced. Rare *and* independent of every group above it, so it is
+   folded away and stays that way until somebody opens it. */
+#advanced > summary { margin-top: 0; }
+#advanced[open] > summary { margin-bottom: var(--group-label-gap); }
+/* §6.3's rhythm for the rows inside: 4 px from a label to its control, 16 px
+   from a control to the next label. */
+#advanced .field-label { display: block; margin: var(--space-4) 0 var(--space-1); }
+#advanced .field-label:first-of-type { margin-top: 0; }
+#advanced > .help:last-child { margin-top: var(--space-4); }
+
+.pixel-pair { display: flex; align-items: center; gap: var(--space-2); }
+.pixel-pair .times { color: var(--text-faint); }
+#adv-orientation { margin-top: var(--space-1); }
+.cache-row { display: flex; align-items: center; gap: var(--space-2); }
+.cache-row > .num { flex: 1; }
+/* A path is long and has nowhere obvious to break; it may wrap rather than
+   widen the panel or vanish off its edge. */
+#output-folder { overflow-wrap: anywhere; }
+#reveal-folder, #cache-error { margin-top: var(--space-2); }
+
+/* §1.3 responsive */
+#panel-toggle { display: none; }
+
+@media (min-width: 1400px) { :root { --stage-inset: 64px; } }
+@media (max-width: 1180px) {
+  :root { --panel-width: 340px; }
+  /* §1.3: five swatches to a row, and the screen band joins the other two at
+     three across. panel-theme.js mirrors this breakpoint for its arrow keys. */
+  #theme-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .size-cards[data-band="screen"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1024px) {
+  #app { grid-template-columns: 1fr; grid-template-areas: "topbar" "stage" "exportbar"; }
+  #panel { position: fixed; top: var(--topbar-height); bottom: var(--exportbar-height);
+           left: 0; width: 340px; z-index: 20; transform: translateX(-100%);
+           transition: transform var(--motion-disclosure); }
+  #panel[data-open="true"] { transform: none; }
+  #panel-toggle { display: inline-flex; align-items: center; }
+}
+
+#narrow-window { display: none; }
+
+@media (max-width: 899px) {
+  #app { display: none; }
+  #narrow-window {
+    display: grid;
+    place-content: center;
+    gap: var(--space-2);
+    height: 100vh;
+    padding: var(--space-8);
+    text-align: center;
+  }
+}
