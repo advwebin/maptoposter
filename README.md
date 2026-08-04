@@ -490,7 +490,7 @@ Quick reference for contributors who want to extend or modify the script.
 The suite is offline — it never touches Nominatim or Overpass — so it is safe to run anywhere:
 
 ```bash
-uv run pytest tests/ -q      # 572 tests
+uv run pytest tests/ -q      # 742 tests
 uv run flake8 .
 ```
 
