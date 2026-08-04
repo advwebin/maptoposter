@@ -1,0 +1,218 @@
+"""OSM data access: geocoding, caching, and concurrent fetching."""
+
+import os
+import pickle
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import cast
+
+import osmnx as ox
+from geopandas import GeoDataFrame
+from networkx import MultiDiGraph
+from tqdm import tqdm
+
+CACHE_DIR_PATH = os.environ.get("CACHE_DIR", "cache")
+CACHE_DIR = Path(CACHE_DIR_PATH)
+CACHE_DIR.mkdir(exist_ok=True)
+
+# Persistent OSMnx response cache: repeat renders of the same city skip the network.
+ox.settings.use_cache = True
+if "CACHE_DIR" in os.environ:
+    ox.settings.cache_folder = str(Path(os.environ["CACHE_DIR"]) / "osmnx")
+else:
+    ox.settings.cache_folder = str(Path.home() / ".cache" / "maptoposter")
+
+WATER_TAGS = {"natural": ["water", "bay", "strait"], "waterway": "riverbank"}
+PARK_TAGS = {"leisure": "park", "landuse": "grass"}
+
+# Do NOT raise this. The public Overpass API grants exactly 2 concurrent slots per IP
+# (its /api/status reports "Rate limit: 2"). Exceeding that does not queue politely: OSMnx's
+# _get_overpass_pause() asks the server how long until a slot frees and then sleeps for that
+# long, per thread, with no client-side coordination. Measured cold on identical queries
+# (Bruges, dist=700): 3 workers took 70-79s versus 10s fully sequential.
+#
+# Caveat for whoever tunes this next: even 2 workers is not reliably faster than sequential
+# against the public endpoint, because the slot allowance is shared with the pause probes and
+# shrinks as a client accumulates rate-limit debt. Re-measure before assuming concurrency helps.
+# The dependable speed win in this module is the persistent response cache, not the threads.
+MAX_FETCH_WORKERS = 2
+
+
+class CacheError(Exception):
+    """
+    Raised when a cache operation fails.
+
+    Note: the pickle cache below is written and read exclusively by this tool inside
+    the local, gitignored CACHE_DIR. It never ingests third-party pickles. Pickle is
+    used because OSMnx graphs and GeoDataFrames are not JSON-serialisable.
+    """
+
+
+def _cache_path(key: str) -> str:
+    """
+    Generate a safe cache file path from a cache key.
+
+    Args:
+        key: Cache key identifier
+
+    Returns:
+        Path to cache file with .pkl extension
+    """
+    safe = key.replace(os.sep, "_")
+    return os.path.join(CACHE_DIR, f"{safe}.pkl")
+
+
+def cache_get(key: str):
+    """
+    Retrieve a cached object by key.
+
+    Args:
+        key: Cache key identifier
+
+    Returns:
+        Cached object if found, None otherwise
+
+    Raises:
+        CacheError: If cache read operation fails
+    """
+    try:
+        path = _cache_path(key)
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as f:
+            return pickle.load(f)
+    except Exception as e:
+        raise CacheError(f"Cache read failed: {e}") from e
+
+
+def cache_set(key: str, value):
+    """
+    Store an object in the cache.
+
+    Args:
+        key: Cache key identifier
+        value: Object to cache (must be picklable)
+
+    Raises:
+        CacheError: If cache write operation fails
+    """
+    try:
+        if not os.path.exists(CACHE_DIR):
+            os.makedirs(CACHE_DIR)
+        path = _cache_path(key)
+        with open(path, "wb") as f:
+            pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception as e:
+        raise CacheError(f"Cache write failed: {e}") from e
+
+
+def cache_get_or_miss(key: str):
+    """
+    cache_get, but a corrupt or unreadable entry degrades to a miss.
+
+    fetch_all surfaces worker exceptions through future.result(), so a single
+    damaged .pkl would otherwise abort all three fetches. Refetching is always
+    a valid recovery: the cache is derived data.
+    """
+    try:
+        return cache_get(key)
+    except CacheError as e:
+        print(f"{e} — ignoring cached entry and refetching")
+        return None
+
+
+def get_coordinates(city, country):
+    """City/country -> (lat, lon) via OSMnx's cached, rate-limited Nominatim geocoder."""
+    key = f"coords_{city.lower()}_{country.lower()}"
+    cached = cache_get_or_miss(key)
+    if cached:
+        print(f"✓ Using cached coordinates for {city}, {country}")
+        return cached
+
+    print("Looking up coordinates...")
+    try:
+        lat, lon = ox.geocoder.geocode(f"{city}, {country}")
+    except Exception as e:
+        raise ValueError(f"Could not find coordinates for {city}, {country}: {e}") from e
+
+    print(f"✓ Coordinates: {lat}, {lon}")
+    try:
+        cache_set(key, (lat, lon))
+    except CacheError as e:
+        print(e)
+    return (lat, lon)
+
+
+def fetch_graph(point, dist, network_type="all") -> MultiDiGraph | None:
+    """Fetch the street network, using the pickle cache when possible."""
+    lat, lon = point
+    key = f"graph_{lat}_{lon}_{dist}_{network_type}"
+    cached = cache_get_or_miss(key)
+    if cached is not None:
+        print("✓ Using cached street network")
+        return cast(MultiDiGraph, cached)
+
+    try:
+        g = ox.graph_from_point(
+            point, dist=dist, dist_type="bbox",
+            network_type=network_type, truncate_by_edge=True,
+        )
+        try:
+            cache_set(key, g)
+        except CacheError as e:
+            print(e)
+        return g
+    except Exception as e:
+        print(f"OSMnx error while fetching graph: {e}")
+        return None
+
+
+def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
+    """Fetch polygon features (water, parks), using the pickle cache when possible."""
+    lat, lon = point
+    tag_str = "_".join(tags.keys())
+    key = f"{name}_{lat}_{lon}_{dist}_{tag_str}"
+    cached = cache_get_or_miss(key)
+    if cached is not None:
+        print(f"✓ Using cached {name}")
+        return cast(GeoDataFrame, cached)
+
+    try:
+        data = ox.features_from_point(point, tags=tags, dist=dist)
+        try:
+            cache_set(key, data)
+        except CacheError as e:
+            print(e)
+        return data
+    except Exception as e:
+        print(f"OSMnx error while fetching {name}: {e}")
+        return None
+
+
+def fetch_all(
+    point, dist, network_type="all"
+) -> tuple[MultiDiGraph | None, GeoDataFrame | None, GeoDataFrame | None]:
+    """
+    Fetch streets, water, and parks concurrently. Returns (graph, water, parks).
+
+    Runs at most MAX_FETCH_WORKERS requests in flight (see the note on that constant).
+    The graph is submitted first because it is the slowest and largest query, so it
+    starts immediately while the third task waits for a free worker.
+    """
+    with tqdm(
+        total=3,
+        desc="Fetching map data",
+        unit="step",
+        bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt}",
+    ) as pbar:
+        with ThreadPoolExecutor(max_workers=MAX_FETCH_WORKERS) as pool:
+            futures = {
+                pool.submit(fetch_graph, point, dist, network_type=network_type): "streets",
+                pool.submit(fetch_features, point, dist, WATER_TAGS, "water"): "water",
+                pool.submit(fetch_features, point, dist, PARK_TAGS, "parks"): "parks",
+            }
+            results = {}
+            for future in as_completed(futures):
+                results[futures[future]] = future.result()
+                pbar.update(1)
+    return results["streets"], results["water"], results["parks"]

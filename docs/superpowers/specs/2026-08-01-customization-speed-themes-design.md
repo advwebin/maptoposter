@@ -42,7 +42,7 @@ Non-goals: web/desktop UI, Dockerization, new data sources (pyrosm/Overture are 
 Replaces fixed axes-fraction text placement and char-count font heuristic.
 
 - Font sizes computed from physical poster inches (as today via scale factor) but title is measured with the actual renderer and shrunk to fit a maximum width (0.9 of poster width), replacing the `len(city) > 10` heuristic. Works for spaced Latin and non-Latin scripts.
-- `--text-position bottom|top|none` (default `bottom`). The whole block moves: title, country, coordinates, divider line, and the gradient fade flips to sit behind the text. `none` renders no text block and no gradient (wallpaper mode).
+- `--text-position bottom|top|none` (default `bottom`). The whole block moves: title, country, coordinates, divider line. Gradient fades: legacy draws fades at BOTH top and bottom as a frame — `bottom`/`top` text keep both fades (text always sits over a fade; default output stays bit-identical to pre-refactor). `none` renders no text block and no gradients (wallpaper mode).
 - OSM attribution ("© OpenStreetMap contributors") always renders, bottom-right — ODbL requirement.
 - `--logo <path>`: raster image (PNG/JPEG; PNG alpha respected) placed via Pillow + matplotlib.
 - `--logo-position top-left|top-center|top-right|bottom-left|bottom-right|above-title` (default `above-title`).
@@ -54,7 +54,7 @@ Replaces fixed axes-fraction text placement and char-count font heuristic.
 
 - Geocoding: replace `geopy` Nominatim + `time.sleep(1)` with `ox.geocoder.geocode()` (same Nominatim, built-in rate limiting + response caching). Keep existing pickle coordinate cache for compatibility.
 - Enable persistent OSMnx cache: `ox.settings.use_cache = True`, `ox.settings.cache_folder = ~/.cache/maptoposter` (overridable via `CACHE_DIR` env, current behavior preserved for the pickle cache).
-- Concurrent fetching: graph, water, parks via `ThreadPoolExecutor(max_workers=3)`. Wall time ≈ slowest fetch instead of the sum.
+- Concurrent fetching: graph, water, parks via `ThreadPoolExecutor(max_workers=2)`. The public Overpass API grants 2 concurrent slots per IP — a third in-flight request stalls on the status endpoint and is measured ~7× slower than sequential, so the pool is capped at 2 (graph submitted first). Wall time ≈ graph + max(water, parks) queueing instead of the full sum.
 - Rate-limit sleeps only on cache miss.
 - `--network-type all|drive|bike|walk` (default `all` — output unchanged by default). `drive` is 3–5× fewer edges on large metros. Cache key includes network type.
 - `--preview`: renders PNG at 96 DPI, skips nothing else. Filename gains `_preview` suffix. Ignored with a warning for `svg`/`pdf` (vector formats have no DPI benefit).

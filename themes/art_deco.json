@@ -1,0 +1,15 @@
+{
+  "name": "Art Deco",
+  "description": "Champagne-gold streets inlaid on warm black lacquer, with emerald water and bronze parks - a city rendered as Gatsby-era jewellery",
+  "bg": "#17120C",
+  "text": "#C9A464",
+  "gradient_color": "#17120C",
+  "water": "#0E2520",
+  "parks": "#322813",
+  "road_motorway": "#F4DDA4",
+  "road_primary": "#DCC183",
+  "road_secondary": "#B99C61",
+  "road_tertiary": "#8F7645",
+  "road_residential": "#57492C",
+  "road_default": "#8F7645"
+}

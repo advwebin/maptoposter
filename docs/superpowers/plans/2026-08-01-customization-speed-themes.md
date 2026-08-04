@@ -678,7 +678,7 @@ def fetch_all(point, dist, network_type="all"):
         unit="step",
         bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt}",
     ) as pbar:
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:  # Overpass grants 2 slots/IP; 3 in flight stalls
             futures = {
                 pool.submit(fetch_graph, point, dist, network_type=network_type): "streets",
                 pool.submit(fetch_features, point, dist, WATER_TAGS, "water"): "water",
@@ -785,9 +785,13 @@ def test_none_returns_none():
     assert compute_text_layout(12, 16, "none") is None
 
 
-def test_gradient_capped_for_short_posters():
-    lay = compute_text_layout(19.2, 3.6, "bottom")  # extreme banner
-    assert lay.gradient_frac <= 0.4
+def test_gradient_bounded_by_third():
+    # gradient_frac = 4*min(w,h)/(12*h) which is exactly 1/3 when h <= w
+    # and strictly less when h > w — never needs an artificial cap.
+    lay = compute_text_layout(19.2, 3.6, "bottom")  # extreme banner, h < w
+    assert lay.gradient_frac == pytest.approx(1 / 3)
+    portrait = compute_text_layout(12, 16, "bottom")
+    assert portrait.gradient_frac < 1 / 3
 
 
 def test_is_latin_script():
@@ -836,7 +840,6 @@ _COUNTRY_Y_IN = 1.60
 _DIVIDER_Y_IN = 2.00
 _TITLE_Y_IN = 2.24
 _GRADIENT_EXTENT_IN = 4.0
-_MAX_GRADIENT_FRAC = 0.4
 
 MAX_TITLE_WIDTH_FRAC = 0.9
 
@@ -869,7 +872,8 @@ def compute_text_layout(width_in, height_in, position="bottom"):
         "country": _COUNTRY_Y_IN * unit,
         "coords": _COORDS_Y_IN * unit,
     }
-    gradient_frac = min(_GRADIENT_EXTENT_IN * unit / height_in, _MAX_GRADIENT_FRAC)
+    # min(w,h)/(3h): exactly 1/3 when h <= w, strictly less when h > w — no cap needed
+    gradient_frac = _GRADIENT_EXTENT_IN * unit / height_in
 
     if position == "bottom":
         fracs = {k: v / height_in for k, v in inches.items()}
@@ -1208,8 +1212,11 @@ def create_poster(
     lay = compute_text_layout(width, height, text_position)
 
     if lay is not None:
-        location = "top" if lay.at_top else "bottom"
-        create_gradient_fade(ax, theme["gradient_color"], location=location,
+        # Legacy frames the poster with fades on BOTH edges; keep that for any
+        # visible text block so the default render stays bit-identical.
+        create_gradient_fade(ax, theme["gradient_color"], location="bottom",
+                             extent_frac=lay.gradient_frac, zorder=10)
+        create_gradient_fade(ax, theme["gradient_color"], location="top",
                              extent_frac=lay.gradient_frac, zorder=10)
 
         font_path_bold = fonts["bold"] if fonts else None
@@ -1233,8 +1240,10 @@ def create_poster(
     ...
 
     if logo is not None:
-        place_logo(fig, logo, width, height,
-                   title_y=lay.title_y if lay else None)
+        # above-title anchors to the bottom text block; with top or no text,
+        # fall back to the bottom-area default (title_y=None -> 0.07 base).
+        anchor_y = lay.title_y if (lay is not None and not lay.at_top) else None
+        place_logo(fig, logo, width, height, title_y=anchor_y)
 
     print(f"Saving to {output_file}...")
     fmt = output_format.lower()
@@ -1438,7 +1447,7 @@ git commit -m "feat: CLI flags for presets, pixels, logo, text position, network
 # tests/test_new_themes.py
 import pytest
 
-from themes import REQUIRED_KEYS, contrast_ratio, load_theme
+from themes import REQUIRED_KEYS, contrast_ratio, get_available_themes, load_theme
 
 NEW_THEMES = [
     "art_deco", "nordic_light", "riso_print", "sakura", "desert_night",
@@ -1448,6 +1457,9 @@ NEW_THEMES = [
 
 @pytest.mark.parametrize("name", NEW_THEMES)
 def test_theme_exists_and_valid(name):
+    # load_theme falls back to terracotta for missing files, which would
+    # satisfy every assertion below — pin real existence first.
+    assert name in get_available_themes()
     theme = load_theme(name)
     assert theme.get("name"), f"{name} needs a display name"
     assert theme.get("description"), f"{name} needs a design rationale in description"

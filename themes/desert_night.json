@@ -1,0 +1,15 @@
+{
+  "name": "Desert Night",
+  "description": "A sand-to-amber road ramp burning against deep indigo, with moonlit teal water and dusty sage parks - high desert an hour after sundown",
+  "bg": "#191B40",
+  "text": "#E8D5B5",
+  "gradient_color": "#191B40",
+  "water": "#1E4C55",
+  "parks": "#2A3B2E",
+  "road_motorway": "#F5B942",
+  "road_primary": "#DDA057",
+  "road_secondary": "#BE8156",
+  "road_tertiary": "#97674E",
+  "road_residential": "#6A4F3F",
+  "road_default": "#97674E"
+}

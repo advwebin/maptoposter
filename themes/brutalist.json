@@ -1,0 +1,15 @@
+{
+  "name": "Brutalist",
+  "description": "Poured-concrete grays stacked in three flat tones with near-black streets, and exactly one safety-orange signal reserved for the motorways",
+  "bg": "#D5D3CE",
+  "text": "#16171A",
+  "gradient_color": "#D5D3CE",
+  "water": "#EDEBE7",
+  "parks": "#C0BEB8",
+  "road_motorway": "#F24E00",
+  "road_primary": "#1C1D20",
+  "road_secondary": "#46484C",
+  "road_tertiary": "#6F7176",
+  "road_residential": "#9C9E9F",
+  "road_default": "#6F7176"
+}

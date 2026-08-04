@@ -1,0 +1,15 @@
+{
+  "name": "Sakura",
+  "description": "Plum and burgundy streets over blush paper, rose-tinted water and young-leaf parks - Tokyo in the first week of bloom",
+  "bg": "#FAEEEC",
+  "text": "#5A2340",
+  "gradient_color": "#FAEEEC",
+  "water": "#E9BCC9",
+  "parks": "#C6D6B5",
+  "road_motorway": "#6E1F3C",
+  "road_primary": "#8C3855",
+  "road_secondary": "#A85F76",
+  "road_tertiary": "#C58C9C",
+  "road_residential": "#D7A9B7",
+  "road_default": "#C58C9C"
+}

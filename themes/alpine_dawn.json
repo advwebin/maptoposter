@@ -1,0 +1,15 @@
+{
+  "name": "Alpine Dawn",
+  "description": "Warm granite streets catching first light over cool ice-blue paper, cut by glacial meltwater and meadow-green parks - a mountain town at sunrise",
+  "bg": "#E9EFF4",
+  "text": "#3A3633",
+  "gradient_color": "#E9EFF4",
+  "water": "#86BCCE",
+  "parks": "#CBDBC2",
+  "road_motorway": "#4E4A48",
+  "road_primary": "#6E6862",
+  "road_secondary": "#857E78",
+  "road_tertiary": "#9C968F",
+  "road_residential": "#BFBAB5",
+  "road_default": "#9C968F"
+}

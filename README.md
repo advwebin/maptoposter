@@ -77,8 +77,20 @@ python create_map_poster.py --city <city> --country <country> [options]
 | **OPTIONAL:** `--distance` | `-d` | Map radius in meters | 18000 |
 | **OPTIONAL:** `--list-themes` | | List all available themes | |
 | **OPTIONAL:** `--all-themes` | | Generate posters for all available themes | |
-| **OPTIONAL:** `--width` | `-W` | Image width in inches | 12 (max: 20) |
-| **OPTIONAL:** `--height` | `-H` | Image height in inches | 16 (max: 20) |
+| **OPTIONAL:** `--format` | `-f` | Output format: `png`, `svg`, `pdf` | png |
+| **OPTIONAL:** `--network-type` | | OSM network to fetch: `all`, `drive`, `bike`, `walk` (drive is much faster for large cities) | all |
+| **OPTIONAL:** `--preview` | | Fast low-resolution draft at 96 DPI, PNG only | |
+| **OPTIONAL:** `--text-position` | | Text block position: `bottom`, `top`, `none` | bottom |
+| **OPTIONAL:** `--width` | `-W` | Image width in inches (ignored when `--preset`/`--pixels` is given) | 12 (max: 20) |
+| **OPTIONAL:** `--height` | `-H` | Image height in inches (ignored when `--preset`/`--pixels` is given) | 16 (max: 20) |
+| **OPTIONAL:** `--preset` | `-p` | Named output size — see [Output Size & Resolution](#output-size--resolution) | |
+| **OPTIONAL:** `--pixels` | | Exact pixel output, e.g. `1920x1080` | |
+| **OPTIONAL:** `--dpi` | | Output DPI | 300 |
+| **OPTIONAL:** `--orientation` | | Force `portrait` or `landscape` | |
+| **OPTIONAL:** `--logo` | | Path to a logo image — see [Logo Overlay](#logo-overlay) | |
+| **OPTIONAL:** `--logo-position` | | Logo anchor (six positions) | above-title |
+| **OPTIONAL:** `--logo-size` | | Logo width as a fraction of poster width, 0-1 | 0.12 |
+| **OPTIONAL:** `--logo-opacity` | | Logo opacity, 0-1 | 1.0 |
 
 ### Multilingual Support - i18n
 
@@ -105,17 +117,86 @@ python create_map_poster.py -c "Dubai" -C "UAE" -dc "دبي" -dC "الإمارا
 
 **Note**: Fonts are automatically downloaded from Google Fonts and cached locally in `fonts/cache/`.
 
-### Resolution Guide (300 DPI)
+### Output Size & Resolution
 
-Use these values for `-W` and `-H` to target specific resolutions:
+Ask for a size by name instead of doing inch arithmetic:
 
-| Target | Resolution (px) | Inches (-W / -H) |
-|--------|-----------------|------------------|
-| **Instagram Post** | 1080 x 1080 | 3.6 x 3.6 |
-| **Mobile Wallpaper** | 1080 x 1920 | 3.6 x 6.4 |
-| **HD Wallpaper** | 1920 x 1080 | 6.4 x 3.6 |
-| **4K Wallpaper** | 3840 x 2160 | 12.8 x 7.2 |
-| **A4 Print** | 2480 x 3508 | 8.3 x 11.7 |
+```bash
+python create_map_poster.py -c "Lisbon" -C "Portugal" --preset hd
+python create_map_poster.py -c "Lisbon" -C "Portugal" --pixels 2560x1440
+```
+
+| Preset | Pixels | Best for |
+|--------|--------|----------|
+| `mobile` | 1080 x 1920 | Phone wallpaper |
+| `hd` | 1920 x 1080 | Desktop wallpaper (1080p) |
+| `4k` | 3840 x 2160 | 4K desktop wallpaper |
+| `4k-portrait` | 2160 x 3840 | 4K portrait / tall displays |
+| `square` | 2048 x 2048 | Square social crops |
+| `instagram-post` | 1080 x 1350 | Instagram feed (4:5) |
+| `instagram-story` | 1080 x 1920 | Instagram / TikTok stories |
+| `a4` | 2480 x 3508 | A4 print |
+| `a3` | 3508 x 4961 | A3 print |
+| `a2` | 4961 x 7016 | A2 print |
+| `18x24` | 5400 x 7200 | 18 x 24 inch print |
+| `24x36` | 7200 x 10800 | 24 x 36 inch print |
+
+**Precedence:** `--pixels` beats `--preset`, which beats `-W`/`-H`. When a preset or a pixel
+size is given, `-W` and `-H` are ignored silently — the poster is sized from the preset alone.
+
+**Size rules:**
+
+- `--preset` and `--pixels` produce **exactly** the requested pixel dimensions (the tight-bbox
+  crop is skipped). The `-W`/`-H` path still crops to content, so its final pixels are approximate.
+- The 20-inch cap applies only to explicit `-W`/`-H`. Every path is capped at **12000 px per side**,
+  so `--pixels 20000x1080` or `-W 20 --dpi 1000` is refused before any network access.
+- `--dpi` (default 300) multiplies inches into pixels on the `-W`/`-H` path. With `--preset` or
+  `--pixels`, the pixel count is already fixed, so `--dpi` sets the physical print size those
+  pixels represent.
+- `--orientation portrait|landscape` swaps the resolved width and height if they are the wrong
+  way round — `--preset 4k --orientation portrait` gives 2160 x 3840.
+
+**Drafts:** `--preview` re-renders at 96 DPI and writes `city_theme_timestamp_preview.png`. It is
+PNG-only (ignored with a warning for SVG/PDF). Because it substitutes the DPI, a preview of
+`--pixels 1600x1200` comes out at 512 x 384 — same framing, lower resolution.
+
+### Logo Overlay
+
+Drop a mark on the poster with `--logo` (PNG or JPEG, transparency preserved):
+
+```bash
+python create_map_poster.py -c "Porto" -C "Portugal" --logo assets/mark.png \
+  --logo-position top-right --logo-size 0.08 --logo-opacity 0.85
+```
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--logo` | Path to the image; a missing file is an error, not a warning | |
+| `--logo-position` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-right`, `above-title` | above-title |
+| `--logo-size` | Width as a fraction of poster width (height follows the image's aspect ratio) | 0.12 |
+| `--logo-opacity` | 0 (invisible) to 1 (opaque) | 1.0 |
+
+**Caveat:** `above-title` anchors to the **bottom** text block. With `--text-position top` or
+`--text-position none` there is no bottom title to sit above, so the logo falls back to a fixed
+position in the bottom area. Pick an explicit corner anchor in those modes.
+
+### Text Placement & Wallpaper Mode
+
+`--text-position` moves the city/country/coordinates block, or removes it:
+
+| Value | Result |
+|-------|--------|
+| `bottom` | Default poster layout — text block at the bottom, gradient fades at both edges |
+| `top` | Same block mirrored to the top edge, gradients unchanged |
+| `none` | Wallpaper mode: no text block and **no gradient fades** — the map fills the frame |
+
+The OpenStreetMap attribution is always drawn, including in wallpaper mode: the data is ODbL and
+credit is required.
+
+```bash
+# 4K wallpaper, no typography
+python create_map_poster.py -c "Oslo" -C "Norway" --preset 4k --text-position none -t nordic_light
+```
 
 ### Usage Examples
 
@@ -193,6 +274,30 @@ python create_map_poster.py --list-themes
 python create_map_poster.py -c "Tokyo" -C "Japan" --all-themes
 ```
 
+#### Sizing, Speed & Branding
+
+```bash
+# Phone and desktop wallpapers, no text block
+python create_map_poster.py -c "Kyoto" -C "Japan" --preset mobile --text-position none -t sakura
+python create_map_poster.py -c "Chicago" -C "USA" --preset hd --text-position none -t brutalist
+
+# Print-ready A2 at 300 DPI
+python create_map_poster.py -c "Vienna" -C "Austria" --preset a2 -t art_deco
+
+# Exact pixels for a specific screen, forced landscape
+python create_map_poster.py -c "Cape Town" -C "South Africa" --pixels 2560x1440 --orientation landscape -t deep_sea
+
+# Fast draft first, then the real render
+python create_map_poster.py -c "Mumbai" -C "India" --preview -t riso_print
+python create_map_poster.py -c "Mumbai" -C "India" --preset 18x24 -t riso_print
+
+# Skip footpaths and cycleways on a huge metro (much faster)
+python create_map_poster.py -c "Sao Paulo" -C "Brazil" -d 20000 --network-type drive -t desert_night
+
+# Add a logo above the title
+python create_map_poster.py -c "Reykjavik" -C "Iceland" --logo mark.png --logo-size 0.1 -t alpine_dawn
+```
+
 ### Distance Guide
 
 | Distance | Best for |
@@ -203,7 +308,7 @@ python create_map_poster.py -c "Tokyo" -C "Japan" --all-themes
 
 ## Themes
 
-17 themes available in `themes/` directory:
+26 themes available in `themes/` directory (`--list-themes` prints them with descriptions):
 
 | Theme | Style |
 |-------|-------|
@@ -224,6 +329,15 @@ python create_map_poster.py -c "Tokyo" -C "Japan" --all-themes
 | `autumn` | Seasonal burnt oranges and reds |
 | `copper_patina` | Oxidized copper aesthetic |
 | `monochrome_blue` | Single blue color family |
+| `alpine_dawn` | Warm granite streets on ice-blue paper, glacial meltwater |
+| `art_deco` | Champagne gold on black lacquer, Gatsby-era jewellery |
+| `brutalist` | Three flat concrete grays, one safety-orange motorway |
+| `deep_sea` | Bioluminescent cyan on ink navy, water darker than land |
+| `desert_night` | Sand-to-amber roads on deep indigo, moonlit teal water |
+| `nordic_light` | Cool blue-gray on warm paper white, Scandinavian restraint |
+| `riso_print` | Two-ink risograph on cream, fluorescent red motorways |
+| `sakura` | Plum and burgundy on blush paper, rose-tinted water |
+| `vaporwave_dusk` | Hot-pink-to-cyan road ramp on violet, 80s airbrush sunset |
 
 ## Output
 
@@ -231,6 +345,13 @@ Posters are saved to `posters/` directory with format:
 
 ```text
 {city}_{theme}_{YYYYMMDD_HHMMSS}.png
+```
+
+Draft renders made with `--preview` get a marker before the extension, so they are easy to spot
+and delete next to full-resolution posters:
+
+```text
+{city}_{theme}_{YYYYMMDD_HHMMSS}_preview.png
 ```
 
 ## Adding Custom Themes
@@ -255,16 +376,30 @@ Create a JSON file in `themes/` directory:
 }
 ```
 
+Themes are validated on load. All **11 color keys** above (`bg`, `text`, `gradient_color`,
+`water`, `parks` and the six `road_*` keys) are required and must be `#RRGGBB` strings —
+shorthand `#FFF`, named colors and `rgba()` are rejected. `name` and `description` are optional
+but show up in `--list-themes`, and any extra keys you add are preserved for your own use.
+A broken theme file fails immediately with a message listing every problem, before geocoding or
+any map data is fetched.
+
 ## Project Structure
 
 ```text
 map_poster/
-├── create_map_poster.py    # Main script
+├── create_map_poster.py    # CLI entry point: argument parsing and validation
+├── presets.py              # Output size presets, pixel parsing, size resolution
+├── themes.py               # Theme discovery, loading, validation, contrast math
+├── osm_fetch.py            # Geocoding, caching, concurrent OSM fetching
+├── layout.py               # Text-block metrics, title fitting, logo placement
+├── render.py               # Poster rendering: layers, typography, saving
 ├── font_management.py      # Font loading and Google Fonts integration
 ├── themes/                 # Theme JSON files
 ├── fonts/                  # Font files
 │   ├── Roboto-*.ttf        # Default Roboto fonts
 │   └── cache/              # Downloaded Google Fonts (auto-generated)
+├── tests/                  # pytest suite (no network access)
+├── cache/                  # Cached OSM responses (auto-generated, gitignored)
 ├── posters/                # Generated posters
 └── README.md
 ```
@@ -282,43 +417,93 @@ Quick reference for contributors who want to extend or modify the script.
 - If you vibe code any fix please test it and see before and after version of poster
 - Before embarking on a big feature please ask in Discussions/Issue if it will be merged
 
+### Running the Tests
+
+The suite is offline — it never touches Nominatim or Overpass — so it is safe to run anywhere:
+
+```bash
+uv run pytest tests/ -q      # 98 tests
+uv run flake8 .
+```
+
+With pip + venv, `requirements.txt` already includes `pytest` and `flake8`:
+
+```bash
+python -m pytest tests/ -q
+```
+
+Dev tooling is declared in **two** places on purpose: the `[dependency-groups] dev` group in
+`pyproject.toml` (what `uv run` picks up) and `requirements.txt` (what CI and the pip path
+install). Bump both when you change a pin. CI runs `python -m pytest -q` on every PR.
+
+**Gotcha:** `themes.py` (module) and `themes/` (theme JSON directory) share a name. This works
+only because the directory has no `__init__.py` — **never add one**, or `import themes` resolves
+to the package instead of the module and every theme lookup breaks.
+
+**Gotcha:** importing `render` sets the matplotlib backend to `Agg` process-wide. Rendering is
+headless by design, and `fit_title_size()` needs `fig.canvas.get_renderer()` to measure text. If
+you embed these modules in something that draws to a GUI backend, mind the import order.
+
 ### Architecture Overview
 
 ```text
 ┌─────────────────┐     ┌──────────────┐     ┌─────────────────┐
 │   CLI Parser    │────▶│  Geocoding   │────▶│  Data Fetching  │
 │   (argparse)    │     │  (Nominatim) │     │    (OSMnx)      │
-└─────────────────┘     └──────────────┘     └─────────────────┘
-                                                     │
+│ create_map_     │     │ osm_fetch.py │     │  osm_fetch.py   │
+│  poster.py      │     └──────────────┘     │  (cached, 2     │
+│  + presets.py   │                          │   workers max)  │
+│  + themes.py    │                          └─────────────────┘
+└─────────────────┘                                  │
                         ┌──────────────┐             ▼
                         │    Output    │◀────┌─────────────────┐
                         │  (matplotlib)│     │   Rendering     │
-                        └──────────────┘     │  (matplotlib)   │
+                        │  png/svg/pdf │     │   render.py     │
+                        └──────────────┘     │  + layout.py    │
                                              └─────────────────┘
 ```
 
+### Modules
+
+| Module | Responsibility |
+|--------|----------------|
+| `create_map_poster.py` | Argument parsing, validation, orchestration — no drawing or fetching |
+| `presets.py` | `PRESETS` table, `parse_pixels()`, `resolve_size()` → immutable `SizeSpec` |
+| `themes.py` | Theme discovery, JSON validation, WCAG contrast math |
+| `osm_fetch.py` | Geocoding, both caches, concurrent street/water/park fetching |
+| `layout.py` | Text-block metrics, title fitting, logo geometry, script detection |
+| `render.py` | Figure assembly, layer z-order, typography, saving |
+
 ### Key Functions
 
-| Function | Purpose | Modify when... |
-|----------|---------|----------------|
-| `get_coordinates()` | City → lat/lon via Nominatim | Switching geocoding provider |
-| `create_poster()` | Main rendering pipeline | Adding new map layers |
-| `get_edge_colors_by_type()` | Road color by OSM highway tag | Changing road styling |
-| `get_edge_widths_by_type()` | Road width by importance | Adjusting line weights |
-| `create_gradient_fade()` | Top/bottom fade effect | Modifying gradient overlay |
-| `load_theme()` | JSON theme → dict | Adding new theme properties |
-| `is_latin_script()` | Detects script for typography | Supporting new scripts |
-| `load_fonts()` | Load custom/default fonts | Changing font loading logic |
+| Function | Module | Purpose | Modify when... |
+|----------|--------|---------|----------------|
+| `get_coordinates()` | `osm_fetch.py` | City → lat/lon via OSMnx's cached Nominatim geocoder | Switching geocoding provider |
+| `fetch_all()` | `osm_fetch.py` | Streets + water + parks, ≤2 requests in flight | Adding a fetched data layer |
+| `resolve_size()` | `presets.py` | Flags → `SizeSpec` (inches, DPI, exact-pixel flag) | Adding a preset or size rule |
+| `load_theme()` / `validate_theme()` | `themes.py` | JSON theme → validated dict | Adding new theme properties |
+| `contrast_ratio()` | `themes.py` | WCAG ratio between two hex colors | Tightening palette checks |
+| `compute_text_layout()` | `layout.py` | y positions for the text block (bottom/top/none) | Moving or adding text lines |
+| `fit_title_size()` | `layout.py` | Shrinks the title until it fits 90% of the width | Changing title fitting |
+| `compute_logo_box()` / `place_logo()` | `layout.py` | Logo anchor geometry and drawing | Adding a logo anchor |
+| `is_latin_script()` | `layout.py` | Detects script for typography | Supporting new scripts |
+| `format_coords()` | `layout.py` | `48.8566° N / 2.3522° E` | Changing coordinate format |
+| `create_poster()` | `render.py` | Main rendering pipeline | Adding new map layers |
+| `get_edge_colors_by_type()` | `render.py` | Road color by OSM highway tag | Changing road styling |
+| `get_edge_widths_by_type()` | `render.py` | Road width by importance | Adjusting line weights |
+| `create_gradient_fade()` | `render.py` | Top/bottom fade effect | Modifying gradient overlay |
+| `load_fonts()` | `font_management.py` | Load custom/default fonts | Changing font loading logic |
 
 ### Rendering Layers (z-order)
 
 ```text
-z=11  Text labels (city, country, coords)
-z=10  Gradient fades (top & bottom)
-z=3   Roads (via ox.plot_graph)
-z=2   Parks (green polygons)
-z=1   Water (blue polygons)
-z=0   Background color
+z=12   Logo overlay (its own inset axes)
+z=11   Text labels (city, country, coords, attribution)
+z=10   Gradient fades (skipped entirely for --text-position none)
+z=2    Roads (matplotlib default, via ox.plot_graph)
+z=0.8  Parks (green polygons)
+z=0.5  Water (blue polygons)
+z=0    Background color
 ```
 
 ### OSM Highway Types → Road Hierarchy
@@ -346,34 +531,47 @@ Script detection uses Unicode ranges (U+0000-U+024F for Latin). If >80% of alpha
 **New map layer (e.g., railways):**
 
 ```python
-# In create_poster(), after parks fetch:
-try:
-    railways = ox.features_from_point(point, tags={'railway': 'rail'}, dist=dist)
-except:
-    railways = None
+# In osm_fetch.py, next to WATER_TAGS / PARK_TAGS:
+RAILWAY_TAGS = {'railway': 'rail'}
 
-# Then plot before roads:
-if railways is not None and not railways.empty:
-    railways.plot(ax=ax, color=THEME['railway'], linewidth=0.5, zorder=2.5)
+# ...then in create_poster() (render.py), after the parks layer:
+_plot_polygons(railways, ax, g_proj, theme['railway'], zorder=0.9)
 ```
+
+Reuse `fetch_features()` so the new layer gets the pickle cache for free. Keep `fetch_all()` at
+two concurrent workers (see Performance & Caching below) — add the tags to an existing worker
+rather than raising the pool size.
 
 **New theme property:**
 
 1. Add to theme JSON: `"railway": "#FF0000"`
-2. Use in code: `THEME['railway']`
-3. Add fallback in `load_theme()` default dict
+2. Use in code: `theme['railway']`
+3. Extra keys pass validation untouched; add it to `REQUIRED_KEYS` in `themes.py` only if every
+   theme must define it (that makes all 26 existing theme files fail until they are updated)
+
+**New size preset:**
+
+1. Add `"name": (width_px, height_px)` to `PRESETS` in `presets.py`
+2. Keep both sides ≤ `MAX_PIXELS_PER_SIDE` (12000)
+3. Add the row to the preset table in this README — `--help` picks up the name automatically
 
 ### Typography Positioning
 
-All text uses `transform=ax.transAxes` (0-1 normalized coordinates):
+Text positions are computed by `compute_text_layout()` in `layout.py` from physical inches scaled
+by `min(width, height) / 12`, so the block keeps its size on landscape and non-16-inch posters.
+On the default 12 x 16 portrait it reproduces the historical values exactly, in
+`transform=ax.transAxes` (0-1 normalized) coordinates:
 
 ```text
 y=0.14  City name (spaced letters for Latin scripts)
 y=0.125 Decorative line
 y=0.10  Country name
 y=0.07  Coordinates
-y=0.02  Attribution (bottom-right)
+y=0.02  Attribution (bottom-right, always drawn)
 ```
+
+With `--text-position top` the same stack is mirrored to the top edge, title topmost. With
+`--text-position none` the layout is `None` and no text block (and no gradient) is drawn.
 
 ### Useful OSMnx Patterns
 
@@ -390,9 +588,37 @@ G = ox.graph_from_point(point, dist=dist, network_type='bike')   # bike paths
 G = ox.graph_from_point(point, dist=dist, network_type='walk')   # pedestrian
 ```
 
-### Performance Tips
+### Performance & Caching
 
-- Large `dist` values (>20km) = slow downloads + memory heavy
-- Cache coordinates locally to avoid Nominatim rate limits
-- Use `network_type='drive'` instead of `'all'` for faster renders
-- Reduce `dpi` from 300 to 150 for quick previews
+The dependable speed win is caching, not concurrency. Be honest about which is which:
+
+- **Persistent OSMnx response cache.** Every HTTP response from Overpass and Nominatim is stored
+  in `~/.cache/maptoposter`, so re-rendering a city you have already fetched skips the network
+  entirely. Set the `CACHE_DIR` environment variable to move both caches (`$CACHE_DIR` for the
+  pickle cache, `$CACHE_DIR/osmnx` for the response cache).
+- **Pickle cache.** Parsed graphs and feature frames are pickled into `cache/`, keyed by center,
+  distance, network type and tag set, so a repeat render skips the parse too. These files are
+  written and read only by this tool; delete anything in `cache/` at any time — it is derived data
+  and a corrupt entry degrades to a cache miss and refetches.
+- **Geocoding** goes through OSMnx's own rate-limited Nominatim wrapper, so there is no fixed
+  one-second sleep per lookup, and results are cached under `coords_*`.
+- **Concurrent fetching is capped at 2** (`MAX_FETCH_WORKERS` in `osm_fetch.py`). The public
+  Overpass API grants exactly 2 concurrent slots per IP; exceeding that makes OSMnx sleep per
+  thread until a slot frees (measured: 3 workers took 70-79s versus 10s sequential). Even 2 is
+  **not reliably faster than sequential**, because the allowance is shared with pause probes and
+  shrinks as you accumulate rate-limit debt. Re-measure before assuming threads help — and do not
+  raise the constant.
+- **`--network-type drive`** drops footpaths, cycleways and service roads. On a large metro that
+  is far fewer edges to download, parse and draw; `all` is the default because it looks denser.
+- **`--preview`** renders at 96 DPI for a fast draft. Iterate on theme and distance there, then
+  do the full-resolution render once.
+- Large `--distance` values (>20km) are slow to download and memory heavy.
+
+**Cache keys changed in this release** (they now carry the network type and the tag set). Entries
+written by older versions no longer match and will be refetched once; stale `.pkl` files can be
+deleted safely.
+
+**Aspect ratio is part of the cache key.** The fetch radius is compensated for the viewport crop,
+so switching `--preset` (or flipping `--orientation`) changes the requested distance and triggers
+a fresh fetch of all three layers. Rendering the same city at the same aspect ratio — for example
+every theme via `--all-themes` — reuses one cached fetch.
